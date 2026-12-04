@@ -39,7 +39,8 @@ impl SignerArgs {
 /// MCUboot signing options.
 #[derive(Args)]
 pub struct Signing {
-    /// The key must be P-256 (local default: `microtun-boot-local-p256`).
+    /// The key must be fn-dsa-512-exp (local default:
+    /// `microtun-boot-local-fn-dsa-512`).
     #[command(flatten)]
     pub signer: SignerArgs,
     #[arg(long, env = "IMAGE_VERSION", default_value = "0.0.0")]

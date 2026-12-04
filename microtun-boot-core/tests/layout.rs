@@ -8,8 +8,8 @@ use microtun_boot_core::{
     layout::{FlashBounds, LayoutError, Region, SlotLayout},
     shared_data::{
         BLINFO_MAX_APPLICATION_SIZE, BLINFO_MODE, BLINFO_RECOVERY, BLINFO_RUNNING_SLOT,
-        BLINFO_SIGNATURE_TYPE, BOOT_INFO_SIZE, BootInfo, SharedData, TLV_MAJOR_BLINFO,
-        boot_save_shared_data,
+        BLINFO_SIGNATURE_TYPE, BOOT_INFO_SIZE, BootInfo, SIGNATURE_FN_DSA_512_EXP, SharedData,
+        TLV_MAJOR_BLINFO, boot_save_shared_data,
     },
 };
 
@@ -39,6 +39,8 @@ fn info(mode: UpgradeMode, slot: Slot, max_image_size: u32) -> BootInfo {
 
 /// A handoff assembled entry by entry, including ones the bootloader's own
 /// writer refuses to produce.
+const FN_DSA: u8 = SIGNATURE_FN_DSA_512_EXP;
+
 fn raw_info(mode: u8, signature: u8, recovery: u8, slot: u8, max_image_size: u32) -> BootInfo {
     let mut data = SharedData::<BOOT_INFO_SIZE>::new().unwrap();
     for (minor, value) in [
@@ -145,16 +147,16 @@ fn handoff_must_match_size_verifier_and_slot_for_reported_mode() {
 
     let invalid = Err(LayoutError::InvalidHandoff);
     assert_eq!(active(&info(swap, Slot::Primary, max() - S)), invalid);
-    // Mode 1 is scratch swap, signature type 2 is ECDSA P-256.
-    assert_eq!(active(&raw_info(1, 2, 0, 0, max())), Ok(Slot::Primary));
+    // Mode 1 is scratch swap, signature type 0x80 is fn-dsa-512-exp.
+    assert_eq!(active(&raw_info(1, FN_DSA, 0, 0, max())), Ok(Slot::Primary));
     assert_eq!(
-        active(&raw_info(1, 2, 0, 1, max())),
+        active(&raw_info(1, FN_DSA, 0, 1, max())),
         invalid,
         "swap mode runs from the primary slot"
     );
     assert_eq!(active(&raw_info(1, 1, 0, 0, max())), invalid, "verifier");
     assert_eq!(
-        active(&raw_info(1, 2, 1, 0, max())),
+        active(&raw_info(1, FN_DSA, 1, 0, max())),
         Ok(Slot::Primary),
         "recovery does not affect verifier"
     );
@@ -197,7 +199,7 @@ fn updater_writes_the_slot_the_bootloader_did_not_start() {
 
     // An invalid handoff or layout fails before any partition is created.
     requested.borrow_mut().clear();
-    let invalid = raw_info(1, 2, 0, 1, max());
+    let invalid = raw_info(1, FN_DSA, 0, 1, max());
     assert!(matches!(
         l.updater(BOUNDS, &invalid, partition),
         Err(LayoutError::InvalidHandoff)

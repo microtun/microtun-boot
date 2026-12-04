@@ -11,7 +11,7 @@ rust-version.workspace = true
 
 [features]
 default = []
-tools = ["dep:anyhow", "dep:elf", "dep:p256", "dep:sha2", "dep:tempfile", "dep:base64"]
+tools = ["dep:anyhow", "dep:elf", "dep:sha2", "dep:tempfile", "dep:base64"]
 cli = ["tools", "dep:clap", "dep:serde_json"]
 
 [dependencies]
@@ -19,13 +19,18 @@ anyhow = { workspace = true, optional = true }
 base64 = { version = "0.22", optional = true }
 clap = { workspace = true, optional = true }
 elf = { workspace = true, optional = true }
-p256 = { workspace = true, features = ["std", "pem", "pkcs8"], optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, features = ["std", "oid"], optional = true }
 tempfile = { workspace = true, optional = true }
 pem = { workspace = true }
+# Build scripts decode every trusted key; the tools verify signatures.
+fn-dsa-vrfy = { workspace = true }
 # RP2350 memory map for configure_rp2350_application (constants only, no_std).
 microtun-boot-chip-rp235x = { workspace = true }
+
+[dev-dependencies]
+fn-dsa = { workspace = true }
+rand_core = { workspace = true }
 
 [lints]
 workspace = true

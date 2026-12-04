@@ -1,8 +1,14 @@
-//! Image validation, compatible with MCUboot's `bootutil_img_validate` for
-//! SHA-256 + ECDSA P-256 images, reading the image back from flash.
+//! Image validation, following MCUboot's `bootutil_img_validate` TLV
+//! semantics for SHA-256 images, reading the image back from flash.
+//!
+//! The only signature algorithm is microtun-signer's experimental
+//! `fn-dsa-512-exp` profile: FN-DSA (draft FIPS 206) at degree 512 over the
+//! image's SHA-256 digest. It is carried in the vendor-range
+//! [`tlv::FN_DSA_512_EXP_SIG`] TLV, which neither imgtool nor upstream MCUboot
+//! understands.
 
 use embedded_storage::nor_flash::ReadNorFlash;
-use p256::ecdsa::{Signature, VerifyingKey, signature::hazmat::PrehashVerifier};
+use fn_dsa_vrfy::{DomainContext, HASH_ID_SHA256, VerifyingKey as _, VerifyingKey512};
 use sha2::{Digest as _, Sha256};
 
 use crate::{
@@ -12,41 +18,61 @@ use crate::{
     image::{IMAGE_HEADER_SIZE, ImageHeader, ImageVersion, TlvIter, tlv},
 };
 
-/// DER `SubjectPublicKeyInfo` prefix for ECDSA P-256. imgtool hashes
-/// `prefix || raw_key` to produce the `KEYHASH` TLV, and embeds the same
-/// encoding in a `PUBKEY` TLV.
-pub const P256_SPKI_PREFIX: [u8; 26] = [
-    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
-    0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+/// Length of a raw `fn-dsa-512-exp` verifying key. Its first byte encodes the
+/// degree (`0x09`).
+pub const FN_DSA_512_PUBLIC_KEY_LEN: usize = 897;
+
+/// Length of an `fn-dsa-512-exp` signature (fixed-size encoding).
+pub const FN_DSA_512_SIGNATURE_LEN: usize = 666;
+
+/// microtun-signer's firmware signing context.
+pub const FN_DSA_CONTEXT: &[u8] = b"microtun-firmware-v1";
+
+/// DER `SubjectPublicKeyInfo` prefix of an `fn-dsa-512-exp` key, as
+/// microtun-signer exports it: the provisional, unregistered OID
+/// `1.3.9999.206.512` with absent parameters, then a BIT STRING holding the
+/// raw verifying key. The `KEYHASH` TLV is the SHA-256 of `prefix || raw_key`
+/// and a `PUBKEY` TLV holds the same encoding.
+pub const FN_DSA_512_SPKI_PREFIX: [u8; 20] = [
+    0x30, 0x82, 0x03, 0x91, 0x30, 0x09, 0x06, 0x07, 0x2b, 0xce, 0x0f, 0x81, 0x4e, 0x84, 0x00, 0x03,
+    0x82, 0x03, 0x82, 0x00,
 ];
 
-/// A trusted ECDSA P-256 public key together with its MCUboot key hash.
+/// Length of the DER `SubjectPublicKeyInfo` of an `fn-dsa-512-exp` key.
+pub const FN_DSA_512_SPKI_LEN: usize = FN_DSA_512_SPKI_PREFIX.len() + FN_DSA_512_PUBLIC_KEY_LEN;
+
+/// A trusted `fn-dsa-512-exp` public key together with its MCUboot key hash.
+///
+/// Only the encoded key is kept (about 0.9 KiB); it is decoded again for each
+/// signature check, which keeps a key ring small in RAM.
 #[derive(Clone, Debug)]
 pub struct PublicKey {
-    key: VerifyingKey,
-    raw: [u8; 65],
+    raw: [u8; FN_DSA_512_PUBLIC_KEY_LEN],
     hash: [u8; 32],
 }
 
 impl PublicKey {
-    /// From a 65-byte uncompressed SEC1 point (`0x04 || X || Y`).
-    pub fn from_raw(raw: &[u8; 65]) -> Result<Self, ImageError> {
-        let key = VerifyingKey::from_sec1_bytes(raw).map_err(|_| ImageError::InvalidPublicKey)?;
+    /// From the raw 897-byte verifying key (the BIT STRING contents of the
+    /// key's `SubjectPublicKeyInfo`).
+    pub fn from_raw(raw: &[u8; FN_DSA_512_PUBLIC_KEY_LEN]) -> Result<Self, ImageError> {
+        // Rejects other degrees, non-canonical encodings and out-of-range
+        // coefficients.
+        VerifyingKey512::decode(raw).ok_or(ImageError::InvalidPublicKey)?;
         let mut h = Sha256::new();
-        h.update(P256_SPKI_PREFIX);
+        h.update(FN_DSA_512_SPKI_PREFIX);
         h.update(raw);
         Ok(Self {
-            key,
             raw: *raw,
             hash: h.finalize().into(),
         })
     }
 
-    /// From the 91-byte uncompressed DER `SubjectPublicKeyInfo` emitted by imgtool.
+    /// From the 917-byte DER `SubjectPublicKeyInfo` that
+    /// `microtun-signer public-key` exports (PEM-decoded).
     pub fn from_spki_der(der: &[u8]) -> Result<Self, ImageError> {
         let raw = der
-            .strip_prefix(&P256_SPKI_PREFIX)
-            .and_then(|r| <&[u8; 65]>::try_from(r).ok())
+            .strip_prefix(&FN_DSA_512_SPKI_PREFIX)
+            .and_then(|r| <&[u8; FN_DSA_512_PUBLIC_KEY_LEN]>::try_from(r).ok())
             .ok_or(ImageError::InvalidPublicKey)?;
         Self::from_raw(raw)
     }
@@ -56,8 +82,20 @@ impl PublicKey {
         &self.hash
     }
 
-    pub fn as_bytes(&self) -> &[u8; 65] {
+    pub fn as_bytes(&self) -> &[u8; FN_DSA_512_PUBLIC_KEY_LEN] {
         &self.raw
+    }
+
+    /// Whether `signature` is this key's signature of the SHA-256 `digest`.
+    pub fn verify_digest(&self, digest: &[u8; 32], signature: &[u8]) -> bool {
+        VerifyingKey512::decode(&self.raw).is_some_and(|key| {
+            key.verify(
+                signature,
+                &DomainContext(FN_DSA_CONTEXT),
+                &HASH_ID_SHA256,
+                digest,
+            )
+        })
     }
 }
 
@@ -108,7 +146,7 @@ impl SecurityConfigFingerprint {
     }
 }
 
-/// Fingerprint the trusted P-256 key ring and every policy field that affects
+/// Fingerprint the trusted FN-DSA key ring and every policy field that affects
 /// [`validate_image`]. The encoding is domain-separated and versioned so its
 /// meaning can evolve without silently equating different configurations.
 ///
@@ -119,7 +157,7 @@ pub fn security_config_fingerprint(
     policy: &Policy,
 ) -> SecurityConfigFingerprint {
     let mut hasher = Sha256::new();
-    hasher.update(b"microtun-boot/security-config/p256/v1\0");
+    hasher.update(b"microtun-boot/security-config/fn-dsa-512-exp/v1\0");
 
     hasher.update(b"keys\0");
     hasher.update((keys.len() as u64).to_le_bytes());
@@ -313,6 +351,24 @@ fn read_value<F: ReadNorFlash, const N: usize>(
     Ok(out)
 }
 
+/// SHA-256 of a TLV's value, read in small pieces.
+fn hash_value<F: ReadNorFlash>(
+    flash: &mut F,
+    entry: &crate::image::TlvEntry,
+) -> Result<[u8; 32], Error<F::Error>> {
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64];
+    let len = u32::from(entry.len);
+    let mut off = 0u32;
+    while off < len {
+        let take = (len - off).min(buf.len() as u32) as usize;
+        flash::read(flash, entry.value_offset + off, &mut buf[..take])?;
+        hasher.update(&buf[..take]);
+        off += take as u32;
+    }
+    Ok(hasher.finalize().into())
+}
+
 fn ct_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
@@ -413,36 +469,30 @@ pub fn validate_image<F: ReadNorFlash>(
             }
             tlv::PUBKEY => {
                 // The full DER key, matched by its hash (`MCUBOOT_HW_KEY`).
-                let mut der = [0u8; 91];
-                let len = usize::from(e.len);
-                if len > der.len() {
+                if usize::from(e.len) > FN_DSA_512_SPKI_LEN {
                     return Err(ImageError::InvalidTlvLength(e.kind).into());
                 }
-                flash::read(flash, e.value_offset, &mut der[..len])?;
-                let h: [u8; 32] = Sha256::digest(&der[..len]).into();
+                let h = hash_value(flash, &e)?;
                 saw_key_tlv = true;
                 current_key = keys.iter().position(|k| ct_eq(k.key_hash(), &h));
                 saw_known_key |= current_key.is_some();
             }
-            tlv::ECDSA_SIG => {
+            tlv::FN_DSA_512_EXP_SIG => {
                 let Some(index) = current_key.take() else {
                     continue;
                 };
-                // imgtool emits ASN.1 DER, not a fixed-size r || s signature.
-                // Bound the read before parsing and verify the existing image
-                // digest directly: Verifier::verify would hash it a second time.
-                let len = usize::from(e.len);
-                if !(8..=72).contains(&len) {
+                // Fixed-size encoding only. The digest is the HashFN-DSA
+                // pre-hash; it is never hashed again as a raw message.
+                if usize::from(e.len) != FN_DSA_512_SIGNATURE_LEN {
                     return Err(ImageError::InvalidTlvLength(e.kind).into());
                 }
-                let mut der = [0u8; 72];
-                flash::read(flash, e.value_offset, &mut der[..len])?;
-                verdict = Some(
-                    Signature::from_der(&der[..len])
-                        .and_then(|sig| keys[index].key.verify_prehash(&digest, &sig))
-                        .map(|()| index)
-                        .map_err(|_| ImageError::SignatureInvalid),
-                );
+                let mut sig = [0u8; FN_DSA_512_SIGNATURE_LEN];
+                flash::read(flash, e.value_offset, &mut sig)?;
+                verdict = Some(if keys[index].verify_digest(&digest, &sig) {
+                    Ok(index)
+                } else {
+                    Err(ImageError::SignatureInvalid)
+                });
             }
             // The allow-list above guarantees these three are protected.
             tlv::SEC_CNT => {

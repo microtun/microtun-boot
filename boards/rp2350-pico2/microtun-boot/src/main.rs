@@ -117,7 +117,7 @@ fn main() -> ! {
         slots.scratch
     );
     let keys =
-        PUBLIC_KEYS.map(|raw| PublicKey::from_raw(&raw).expect("invalid built-in P-256 key"));
+        PUBLIC_KEYS.map(|raw| PublicKey::from_raw(&raw).expect("invalid built-in FN-DSA key"));
     // SAFETY: Secure core 0, IRQs disabled, core 1 off; page 32 is reserved
     // exclusively for the application rollback epoch (see board README).
     let mut security_counter =

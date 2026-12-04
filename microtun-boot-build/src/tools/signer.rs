@@ -27,7 +27,7 @@ pub struct DevKey {
     pub env: &'static str,
 }
 
-/// MCUboot application images (all boards): ECDSA P-256.
+/// MCUboot application images (all boards): `fn-dsa-512-exp`.
 pub const FIRMWARE_DEV_KEY: DevKey = DevKey {
     key_id: FIRMWARE_DEV_KEY_ID,
     env: FIRMWARE_KEY_ID_ENV,

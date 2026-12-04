@@ -8,12 +8,17 @@ use std::{
 use embedded_storage::nor_flash::{
     ErrorType, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash,
 };
+use fn_dsa::{
+    DomainContext, FN_DSA_LOGN_512, HASH_ID_SHA256, HashIdentifier, KeyPairGenerator as _,
+    KeyPairGenerator512, SHAKE256, SigningKey as _, SigningKey512, sign_key_size,
+};
 use microtun_boot_core::{
     BootConfig, BootDecision, BootLoader, Error, FirmwareUpdater, Policy, PublicKey,
     image::{IMAGE_MAGIC, TLV_INFO_MAGIC, TLV_PROT_INFO_MAGIC, tlv},
-    validate::P256_SPKI_PREFIX,
+    validate::{
+        FN_DSA_512_PUBLIC_KEY_LEN, FN_DSA_512_SIGNATURE_LEN, FN_DSA_512_SPKI_PREFIX, FN_DSA_CONTEXT,
+    },
 };
-use p256::ecdsa::{Signature, SigningKey, signature::hazmat::PrehashSigner};
 use sha2::{Digest as _, Sha256};
 
 pub const SECTOR: usize = 4096;
@@ -182,22 +187,122 @@ impl NorFlash for SimFlash {
 // Image construction (mirrors imgtool's output)
 // ---------------------------------------------------------------------------
 
+/// Deterministic SHAKE256 byte stream, so test keys and signatures are
+/// reproducible. Tests only: never a source of real key material.
+pub struct TestRng(SHAKE256);
+
+impl TestRng {
+    pub fn new(seed: &[u8]) -> Self {
+        let mut shake = SHAKE256::new();
+        shake.inject(b"microtun-boot test rng\0");
+        shake.inject(seed);
+        shake.flip();
+        Self(shake)
+    }
+}
+
+impl rand_core::RngCore for TestRng {
+    fn next_u32(&mut self) -> u32 {
+        let mut b = [0; 4];
+        self.0.extract(&mut b);
+        u32::from_le_bytes(b)
+    }
+    fn next_u64(&mut self) -> u64 {
+        let mut b = [0; 8];
+        self.0.extract(&mut b);
+        u64::from_le_bytes(b)
+    }
+    fn fill_bytes(&mut self, dest: &mut [u8]) {
+        self.0.extract(dest);
+    }
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
+        self.0.extract(dest);
+        Ok(())
+    }
+}
+
+impl rand_core::CryptoRng for TestRng {}
+
+/// An `fn-dsa-512-exp` key pair generated deterministically from a seed.
+#[derive(Clone)]
+pub struct SigningKey {
+    secret: Vec<u8>,
+    public: [u8; FN_DSA_512_PUBLIC_KEY_LEN],
+}
+
+impl SigningKey {
+    pub fn from_seed(seed: u8) -> Self {
+        // Key generation takes milliseconds; the fault-injection tests build
+        // thousands of images, so each seed is generated once per binary.
+        static CACHE: std::sync::Mutex<Vec<(u8, SigningKey)>> = std::sync::Mutex::new(Vec::new());
+        let mut cache = CACHE.lock().unwrap();
+        if let Some((_, key)) = cache.iter().find(|(s, _)| *s == seed) {
+            return key.clone();
+        }
+        let mut secret = vec![0; sign_key_size(FN_DSA_LOGN_512)];
+        let mut public = [0; FN_DSA_512_PUBLIC_KEY_LEN];
+        KeyPairGenerator512::default().keygen(
+            FN_DSA_LOGN_512,
+            &mut TestRng::new(&[b'k', seed]),
+            &mut secret,
+            &mut public,
+        );
+        let key = Self { secret, public };
+        cache.push((seed, key.clone()));
+        key
+    }
+
+    /// The raw verifying key.
+    pub fn public_bytes(&self) -> &[u8; FN_DSA_512_PUBLIC_KEY_LEN] {
+        &self.public
+    }
+
+    /// DER `SubjectPublicKeyInfo`, as microtun-signer exports it.
+    pub fn spki_der(&self) -> Vec<u8> {
+        [&FN_DSA_512_SPKI_PREFIX[..], &self.public[..]].concat()
+    }
+
+    /// SHA-256 of [`SigningKey::spki_der`] (the `KEYHASH` TLV).
+    pub fn key_hash(&self) -> [u8; 32] {
+        Sha256::digest(self.spki_der()).into()
+    }
+
+    /// Sign with an arbitrary context, hash identifier and message.
+    pub fn sign_with(&self, context: &[u8], id: &HashIdentifier, message: &[u8]) -> Vec<u8> {
+        let mut key = SigningKey512::decode(&self.secret).unwrap();
+        let mut signature = vec![0; FN_DSA_512_SIGNATURE_LEN];
+        key.sign(
+            &mut TestRng::new(&[&b"s"[..], message].concat()),
+            &DomainContext(context),
+            id,
+            message,
+            &mut signature,
+        )
+        .unwrap();
+        signature
+    }
+
+    /// microtun-signer's firmware signature over a SHA-256 digest.
+    pub fn sign_digest(&self, digest: &[u8; 32]) -> Vec<u8> {
+        self.sign_with(FN_DSA_CONTEXT, &HASH_ID_SHA256, digest)
+    }
+}
+
 pub fn signing_key() -> SigningKey {
-    SigningKey::from_bytes((&[7u8; 32]).into()).unwrap()
+    SigningKey::from_seed(7)
 }
 
 pub fn other_signing_key() -> SigningKey {
-    SigningKey::from_bytes((&[9u8; 32]).into()).unwrap()
+    SigningKey::from_seed(9)
 }
 
 /// A well-formed key that is not in any rig's key ring.
 pub fn untrusted_signing_key() -> SigningKey {
-    SigningKey::from_bytes((&[11u8; 32]).into()).unwrap()
+    SigningKey::from_seed(11)
 }
 
 pub fn public_key(k: &SigningKey) -> PublicKey {
-    let point = k.verifying_key().to_sec1_point(false);
-    PublicKey::from_raw(point.as_bytes().try_into().unwrap()).unwrap()
+    PublicKey::from_raw(k.public_bytes()).unwrap()
 }
 
 #[derive(Clone)]
@@ -215,11 +320,13 @@ pub struct Spec {
     pub load_addr: u32,
     /// Extra protected TLVs, appended after `SEC_CNT`.
     pub extra_protected: Vec<(u16, Vec<u8>)>,
-    /// Further `KEYHASH` + `ECDSA_SIG` pairs after the primary one; `true`
+    /// Further `KEYHASH` + signature pairs after the primary one; `true`
     /// corrupts that signature.
     pub extra_signers: Vec<(SigningKey, bool)>,
     /// Emit the signature before its key TLV (upstream then ignores it).
     pub signature_before_key: bool,
+    /// Name the primary key with a full `PUBKEY` TLV instead of `KEYHASH`.
+    pub pubkey_tlv: bool,
 }
 
 impl Spec {
@@ -245,6 +352,7 @@ impl Spec {
             extra_protected: Vec::new(),
             extra_signers: Vec::new(),
             signature_before_key: false,
+            pubkey_tlv: false,
         }
     }
 }
@@ -289,32 +397,34 @@ pub fn build_image(spec: &Spec) -> Vec<u8> {
 
     let digest: [u8; 32] = Sha256::digest(&img).into();
     let signed = |key: &SigningKey, corrupt: bool| {
-        let mut kh = Sha256::new();
-        kh.update(P256_SPKI_PREFIX);
-        kh.update(key.verifying_key().to_sec1_point(false).as_bytes());
-        let key_hash: [u8; 32] = kh.finalize().into();
-        let sig: Signature = key.sign_prehash(&digest).unwrap();
-        let mut sig = sig.to_der().as_bytes().to_vec();
+        let mut sig = key.sign_digest(&digest);
         if corrupt {
+            // The salt: the signature then commits to another point.
             sig[5] ^= 0x40;
         }
-        (key_hash, sig)
+        sig
     };
 
     let mut body = Vec::new();
     push_tlv(&mut body, tlv::SHA256, &digest);
-    let (key_hash, sig) = signed(&spec.key, spec.corrupt_signature);
+    let sig = signed(&spec.key, spec.corrupt_signature);
+    let key_tlv = |body: &mut Vec<u8>| {
+        if spec.pubkey_tlv {
+            push_tlv(body, tlv::PUBKEY, &spec.key.spki_der());
+        } else {
+            push_tlv(body, tlv::KEYHASH, &spec.key.key_hash());
+        }
+    };
     if spec.signature_before_key {
-        push_tlv(&mut body, tlv::ECDSA_SIG, &sig);
-        push_tlv(&mut body, tlv::KEYHASH, &key_hash);
+        push_tlv(&mut body, tlv::FN_DSA_512_EXP_SIG, &sig);
+        key_tlv(&mut body);
     } else {
-        push_tlv(&mut body, tlv::KEYHASH, &key_hash);
-        push_tlv(&mut body, tlv::ECDSA_SIG, &sig);
+        key_tlv(&mut body);
+        push_tlv(&mut body, tlv::FN_DSA_512_EXP_SIG, &sig);
     }
     for (key, corrupt) in &spec.extra_signers {
-        let (key_hash, sig) = signed(key, *corrupt);
-        push_tlv(&mut body, tlv::KEYHASH, &key_hash);
-        push_tlv(&mut body, tlv::ECDSA_SIG, &sig);
+        push_tlv(&mut body, tlv::KEYHASH, &key.key_hash());
+        push_tlv(&mut body, tlv::FN_DSA_512_EXP_SIG, &signed(key, *corrupt));
     }
     if let Some(kind) = spec.extra_unprotected {
         push_tlv(&mut body, kind, &[1, 2, 3, 4]);

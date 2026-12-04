@@ -11,3 +11,5 @@ publish = false
 microtun-boot-core = { workspace = true }
 microtun-boot-chip-qemu = { workspace = true }
 
+[lints]
+workspace = true

@@ -34,8 +34,12 @@ pub use qemu::*;
 // execute one scenario at a time, while QEMU remains fully parallel.
 // This lock covers the entire scenario (including fixture preparation), rather
 // than just the interval when a DUT connection is open.
+//
+// Every physical scenario starts here, so this also tells the harness where
+// Cargo put the flash worker.
 #[cfg(any(feature = "esp", feature = "rp2350-pico2"))]
 pub fn lock_physical_board() -> std::sync::MutexGuard<'static, ()> {
+    microtun_boot_hil::dut::set_flash_worker(env!("CARGO_BIN_EXE_microtun-boot-flash"));
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     // A failed test may poison the mutex, but subsequent tests can still
     // restore the board from their own freshly constructed flash fixture.

@@ -90,11 +90,10 @@ impl Progress {
     /// Add *reported* completed bytes, never estimated bytes.
     pub fn inc(&mut self, bytes: u64) {
         // Do not wrap the byte counter if a backend sends a bad delta.
-        let _ = self
-            .state
+        self.state
             .completed
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
-                Some(value.saturating_add(bytes))
+            .update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                value.saturating_add(bytes)
             });
         self.log_milestone();
     }

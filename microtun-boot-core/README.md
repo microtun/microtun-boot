@@ -1,10 +1,14 @@
 # microtun-boot-core
 
-The platform-independent core of microtun boot, a secure boot bootloader with
-[MCUboot](https://github.com/mcu-tools/mcuboot) compatibility.
+The platform-independent core of microtun boot, a secure boot bootloader using
+[MCUboot](https://github.com/mcu-tools/mcuboot)'s image and trailer formats.
 
-Images from `imgtool sign` work unchanged. Only ECDSA P-256 over SHA-256 is
-supported; encrypted and compressed images are rejected.
+Only FN-DSA-512 over SHA-256 is supported: microtun-signer's experimental
+`fn-dsa-512-exp` profile, carried in the vendor-range TLV `0xf206` next to a
+`KEYHASH` or `PUBKEY` TLV. Encrypted and compressed images are rejected. imgtool
+cannot produce these signatures; the board tools add them (see
+[SIGNING.md](../SIGNING.md)). Verification needs about 5 KiB of stack, and each
+trusted key takes 897 bytes.
 
 This crate holds everything that does not care which chip it runs on: image
 validation and policy, the boot decision for every upgrade strategy, and the

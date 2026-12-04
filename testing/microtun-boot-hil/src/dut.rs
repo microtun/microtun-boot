@@ -355,33 +355,33 @@ impl Drop for Dut {
     }
 }
 
-/// Cargo builds binaries alongside integration tests (including test=false
-/// binaries). Resolve the worker beside the profile's `deps` directory, also
-/// supporting a caller already in that directory's parent.
+static FLASH_WORKER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Use `path` as the `microtun-boot-flash` worker. Integration tests pass
+/// `env!("CARGO_BIN_EXE_microtun-boot-flash")`: Cargo builds the binary before
+/// them and only tells them where it is, whatever its target-directory layout.
+/// The first registration wins.
+pub fn set_flash_worker(path: impl Into<std::path::PathBuf>) {
+    let _ = FLASH_WORKER.set(path.into());
+}
+
 pub(crate) fn flash_worker(board: &Board) -> crate::Result<std::path::PathBuf> {
-    let exe = std::env::current_exe()?;
-    let dir = exe
-        .parent()
-        .ok_or_else(|| format!("cannot locate {} flash worker", board.chip))?;
-    let dir = if dir.file_name().is_some_and(|name| name == "deps") {
-        dir.parent()
-            .ok_or("cannot locate Cargo profile directory")?
-    } else {
-        dir
-    };
-    let bin = "microtun-boot-flash";
-    let worker = dir.join(format!("{bin}{}", std::env::consts::EXE_SUFFIX));
+    let worker = FLASH_WORKER.get().ok_or_else(|| {
+        format!(
+            "{} flash worker not set; call microtun_boot_hil::dut::set_flash_worker \
+             (integration tests: env!(\"CARGO_BIN_EXE_microtun-boot-flash\"))",
+            board.chip
+        )
+    })?;
     if !worker.is_file() {
         return Err(format!(
-            "{} flash worker missing at {}; build it with \
-             cargo build -p microtun-boot-hil --features {} --bin {bin}",
+            "{} flash worker missing at {}",
             board.chip,
-            worker.display(),
-            board.name
+            worker.display()
         )
         .into());
     }
-    Ok(worker)
+    Ok(worker.clone())
 }
 
 fn with_probe_hint<E: std::fmt::Display>(board: &Board, error: E) -> Error {

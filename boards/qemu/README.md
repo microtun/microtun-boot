@@ -14,7 +14,7 @@ From the repository root:
 rustup target add thumbv7m-none-eabi
 python3 -m pip install imgtool
 cargo install --path microtun-boot-qemu/tools --locked
-microtun-signer local init --key-id microtun-boot-local-p256 --algorithm p256
+microtun-signer local init --key-id microtun-boot-local-fn-dsa-512 --algorithm fn-dsa-512-exp
 ```
 
 Build the patched QEMU once as described in [`qemu/README.md`](qemu/README.md),

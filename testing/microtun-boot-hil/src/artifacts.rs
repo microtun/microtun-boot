@@ -127,9 +127,13 @@ fn profile() -> String {
 /// the build scripts' `rerun-if-changed` does not force rebuilds.
 fn trusted_key_file(board: &Board) -> PathBuf {
     let pem = crate::sign::trusted_public_key().unwrap_or_else(|e| {
-        panic!("cannot read the development public key: {e} (create it with `microtun-signer local init --key-id microtun-boot-local-p256 --algorithm p256`)")
+        panic!(
+            "cannot read the development public key: {e} (create it with `microtun-signer local init --key-id {} --algorithm {}`)",
+            microtun_boot_build::FIRMWARE_DEV_KEY_ID,
+            microtun_boot_build::FIRMWARE_KEY_ALGORITHM,
+        )
     });
-    let path = target_root(board).join("trusted-p256.pub.pem");
+    let path = target_root(board).join("trusted-fn-dsa-512.pub.pem");
     if std::fs::read_to_string(&path).ok().as_deref() != Some(pem.as_str()) {
         std::fs::create_dir_all(target_root(board)).unwrap();
         std::fs::write(&path, pem).unwrap();

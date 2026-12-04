@@ -73,7 +73,8 @@ espflash = { workspace = true, optional = true }
 esp-idf-part = { version = "0.6", optional = true }
 
 # One worker dispatches to the ESP32 ROM loader or RP2350 SWD transport.
-# It is always built beside HIL integration tests; only its enabled board
+# Cargo builds it before the HIL integration tests, which find it through
+# CARGO_BIN_EXE_microtun-boot-flash; only its enabled board
 # subcommands are compiled in.
 [[bin]]
 name = "microtun-boot-flash"

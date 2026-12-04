@@ -31,13 +31,14 @@ signatures.
 `emit_public_keys` embeds the keys listed, comma-separated, in
 `MICROTUN_BOOT_PUBKEYS`. Each file may be:
 
-- a PEM public key, as printed by `microtun-signer public-key`
-- DER
-- a raw 65-byte point (`imgtool getpub -e raw`)
+- an `fn-dsa-512-exp` PEM public key, as printed by `microtun-signer public-key`
+- the same SubjectPublicKeyInfo as DER
+
+Each key is decoded at build time; any other key type fails the build.
 
 When `MICROTUN_BOOT_PUBKEYS` is unset, the bootloader trusts the same local key
 that signs applications: `MICROTUN_BOOT_KEY_ID` if set, otherwise
-`microtun-boot-local-p256`.
+`microtun-boot-local-fn-dsa-512`.
 With a signer service configured, `MICROTUN_BOOT_PUBKEYS` is required: a build
 never takes a key from the service. See [SIGNING.md](../SIGNING.md) for the
 signer, its key types and the service setup.

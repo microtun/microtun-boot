@@ -2,7 +2,7 @@
 
 ## Purpose and basis
 
-microtun boot guarantees that only application images signed by a trusted ECDSA P-256 key, and permitted by the configured policy, are executed by the boot chain it is part of. This document states which attacks that guarantee covers, which it does not, and what an integrator must provide for it to hold in production.
+microtun boot guarantees that only application images signed by a trusted FN-DSA-512 (`fn-dsa-512-exp`) key, and permitted by the configured policy, are executed by the boot chain it is part of. This document states which attacks that guarantee covers, which it does not, and what an integrator must provide for it to hold in production.
 
 It is written for firmware integrators, security reviewers and product owners deciding whether microtun boot fits a threat model.
 
@@ -16,7 +16,7 @@ microtun boot is the last link in a chain of signature checks rooted in each chi
 | --- | --- | --- |
 | 1. Mask ROM | Verifies the ESP-IDF second stage (Secure Boot V2, RSA-3072); anchor: key digest in eFuse | Verifies microtun boot (secp256k1); anchor: BOOTKEY0 hash in OTP, burned on first boot |
 | 2. Second stage | ESP-IDF second stage verifies microtun boot with the same Secure Boot V2 key; reads the unsigned partition table | None; the ROM verifies microtun boot directly |
-| 3. microtun boot | Runs as the factory application; validates the image (P-256, policy, eFuse counter on C3 and C6, not C5), performs upgrades, re-authenticates before handoff | Runs from SRAM; validates the image (P-256, policy, OTP counter), performs upgrades, locks OTP pages 1, 2 and 32, re-authenticates before handoff |
+| 3. microtun boot | Runs as the factory application; validates the image (FN-DSA-512, policy, eFuse counter on C3 and C6, not C5), performs upgrades, re-authenticates before handoff | Runs from SRAM; validates the image (FN-DSA-512, policy, OTP counter), performs upgrades, locks OTP pages 1, 2 and 32, re-authenticates before handoff |
 | 4. Handoff | RAM loader in protected IRAM copies RAM segments and programs the MMU, re-reading flash after the final check | Maps the selected slot into the application window and jumps to the reset vector |
 | 5. Application | Full privilege; can write flash and eFuses | Arm Secure; can write flash and any OTP page not locked at handoff |
 
@@ -26,7 +26,7 @@ On ESP32 the ROM's guarantee reaches microtun boot through the ESP-IDF second st
 | --- | --- | --- |
 | ESP Secure Boot V2 RSA-3072 key digest | ESP32 eFuse | IDF second stage and microtun boot |
 | RP2350 secp256k1 key hash (BOOTKEY0) | RP2350 OTP page 2 | microtun boot |
-| P-256 key ring | Compiled into microtun boot only | Application images |
+| FN-DSA-512 key ring | Compiled into microtun boot only | Application images |
 | Security counter | ESP32-C3 and ESP32-C6 eFuse `SECURE_VERSION` (16 epochs each); RP2350 OTP page 32 (504 epochs) | Rollback floor for application images |
 
 microtun boot also consumes inputs that are **not** authenticated: slot trailers (upgrade requests, confirmation, swap progress), the image header before validation, and on ESP32 the partition table. Each limitation that follows from this is listed under Known limitations.
@@ -37,7 +37,7 @@ microtun boot commits to seven properties, subject to the chip-specific exceptio
 
 | # | Objective | Mechanism | When enforced |
 | --- | --- | --- | --- |
-| O1 | Only authentic images execute | SHA-256 over header, body and protected TLVs; ECDSA P-256 signature checked against a compiled-in key ring, selected by `KEYHASH` or `PUBKEY` TLV | Before an image is installed, and again immediately before handoff |
+| O1 | Only authentic images execute | SHA-256 over header, body and protected TLVs; FN-DSA-512 signature of that digest checked against a compiled-in key ring, selected by `KEYHASH` or `PUBKEY` TLV | Before an image is installed, and again immediately before handoff |
 | O2 | Signed metadata cannot be swapped | TLVs outside the signed area are allow-listed; `SEC_CNT`, VID and CID are accepted only from the protected area | During every image validation |
 | O3 | Images are bound to a product class | Protected imgtool VID/CID UUIDs must match the board's image policy | During every image validation |
 | O4 | Hardware rollback floor | Monotonic eFuse (ESP32-C3, ESP32-C6) or OTP (RP2350) counter; not available on ESP32-C5 (L8b); images below the floor are rejected; burned for selected permanent/confirmed images or for confirmations preserved before swap/overwrite; always after re-authentication | On every boot, before each counter burn, and at handoff |
@@ -58,7 +58,7 @@ microtun boot fully defends against attackers who can only supply image bytes; i
 | A3 Physical, interfaces only | ROM download mode, BOOTSEL/PICOBOOT, or SWD/JTAG where not disabled; no probing of the flash bus | Same as A2 once the ROM secure-boot chain is enrolled and debug is disabled | Everything, while debug access remains enabled (dev profiles) | Partial |
 | A4 Physical, flash bus | Flash interposer or emulator able to serve different data on successive reads | Nothing beyond A3 | Substituting code after validation (time-of-check/time-of-use) | Out of scope |
 | A5 Fault injection | Voltage, clock, EM or laser glitches timed against the bootloader | Raises the number of precisely placed faults needed at the handoff and at counter burns | A determined, resynchronising attacker | Best effort |
-| A6 Key holder | Access to a trusted P-256 signing key or ROM signing key | Nothing | Everything | Out of scope |
+| A6 Key holder | Access to a trusted FN-DSA signing key or ROM signing key | Nothing | Everything | Out of scope |
 
 ## Out of scope
 
@@ -70,7 +70,8 @@ The following are explicitly not provided by microtun boot and must be covered e
 - **Runtime protection of the application.** Once the handoff completes, the application runs with full privilege; microtun boot offers no isolation, measurement or attestation after that point.
 - **Physical flash-bus attacks.** Interposers and flash emulators (attacker A4).
 - **Side channels.** Power and EM analysis of signature verification. Verification uses only public keys, so no secret is at stake in microtun boot itself.
-- **Signature schemes other than ECDSA P-256 / SHA-256**, including RSA, Ed25519, `--pure` signatures, multi-image dependencies and RAM-load mode.
+- **Signature schemes other than FN-DSA-512 / SHA-256** (`fn-dsa-512-exp`), including MCUboot's ECDSA P-256, RSA and Ed25519, `--pure` signatures, multi-image dependencies and RAM-load mode.
+- **Quantum attacks on the boot chain's ROM stages.** Only the application signature is post-quantum. The ESP32 ROM (RSA-3072) and RP2350 ROM (secp256k1) signatures, and therefore the bootloader that holds the FN-DSA key ring, are not.
 
 ## Fault-injection hardening
 
@@ -105,7 +106,7 @@ The hardware security counter is the only rollback control that survives an atta
 | L2 | Core, all modes | The downgrade reference version is read from the primary header, which is not authenticated at that point | A2 can erase the header to defeat the check | Same as L1 |
 | L3 | Both boards | Images are validated, then executed from or re-read out of external flash | A4 can substitute code after validation | Flash encryption or in-package flash; physical protection |
 | L4 | Both boards | No hardware anti-rollback for microtun boot itself. On ESP32-C3 and ESP32-C6 `SECURE_VERSION` is consumed by the application counter; IDF anti-rollback is disabled on every ESP chip; on RP2350 the ROM rollback version is unused | An older, vulnerable microtun boot signed with the same root key can be reflashed | Plan key revocation (ESP Secure Boot V2 digest slots) or ROM rollback versions before the first microtun boot fix ships |
-| L5 | Both boards | When `MICROTUN_BOOT_PUBKEYS` is unset, builds trust the P-256 key `microtun-boot-local-p256` (or `MICROTUN_SIGNER_KEY_ID`) from microtun-signer's local store; without `MICROTUN_SIGNER_URL`, host tools sign with the local development keys. The keys are generated on each machine, outside the repository, **not committed**. A missing key makes the build or signing operation fail; with a signer service URL, the build requires an explicit `MICROTUN_BOOT_PUBKEYS`. | A release can accidentally trust or use a development key; exposure of its private half would allow unauthorized signed updates | Configure production public keys and signing credentials explicitly; verify every release key ring against approved production key fingerprints |
+| L5 | Both boards | When `MICROTUN_BOOT_PUBKEYS` is unset, builds trust the FN-DSA key `microtun-boot-local-fn-dsa-512` (or `MICROTUN_SIGNER_KEY_ID`) from microtun-signer's local store; without `MICROTUN_SIGNER_URL`, host tools sign with the local development keys. The keys are generated on each machine, outside the repository, **not committed**. A missing key makes the build or signing operation fail; with a signer service URL, the build requires an explicit `MICROTUN_BOOT_PUBKEYS`. | A release can accidentally trust or use a development key; exposure of its private half would allow unauthorized signed updates | Configure production public keys and signing credentials explicitly; verify every release key ring against approved production key fingerprints |
 | L6 | ESP32 | Slot locations come from the unsigned partition table. Only flash below the table end is reserved, so slots may overlap the `microtun-boot`, `nvs`, `phy_init` or `storage` partitions | A corrupted or edited table turns microtun boot's erase and copy operations against its own partition or application data | Write-protect or verify the table at manufacture |
 | L7 | ESP32 | Flash encryption is unsupported; the RAM loader reads segments with raw ROM flash reads; neither IDF profile disables ROM download mode | Flash is readable and writable over USB/UART; enabling encryption later requires loader changes | Manufacturing lockdown of download mode |
 | L8 | ESP32-C3, ESP32-C6 | The counter has 16 epochs for the product's lifetime, and eFuses stay programmable by the application | A2 can exhaust the epoch budget or burn unrelated eFuses | Reserve epochs for security releases only |
@@ -114,6 +115,7 @@ The hardware security counter is the only rollback control that survives an atta
 | L8c | ESP32-C6 | The chip has no glitch detector that ESP-IDF supports, so no detector reset backs the software hardening; the eFuse counter and the RAM handoff's C6 register sequence are new and not yet covered by a hardware HIL run in CI | Fault injection meets only the hardened, TRNG-jittered checks; no reset on a detected glitch | Physical protection; run the HIL smoke and `security-counter` suites on an expendable board before relying on the port |
 | L9 | RP2350 | Enrollment trusts whatever key signed the running microtun boot (trust on first use) and runs unconditionally; without `production` the default OTP policy keeps SWD and spare ROM key slots open; the host-tool acknowledgement is bypassed by flashing directly | A fresh board can be irreversibly locked to a locally generated development ROM key or to an unintended key | Build with `--features production` and provision only in a controlled environment using an approved ROM signing key |
 | L10 | RP2350 | BOOTSEL/PICOBOOT stays enabled; OTP page locks last only until reset; OTP pages other than 1, 2 and 32 are unprotected | A3 retains flash access; other OTP data is writable by A2 | Burn permanent page locks and disable BOOTSEL as a manufacturing step |
+| L11 | All boards | Application signatures use microtun-signer's experimental `fn-dsa-512-exp` profile: the `fn-dsa` 0.4 crate's reading of the unpublished FIPS 206 draft, with a provisional key OID and a vendor-range TLV. The implementation has not been independently audited | A flaw in the draft scheme or its implementation would let A6-equivalent forgeries through | Use only where a pre-standard, unaudited signature scheme is acceptable |
 
 ## Integrator responsibilities
 
@@ -121,7 +123,7 @@ The objectives above hold in production only if every item below is done. Each o
 
 **All boards**
 
-- [ ] Generate production P-256, Secure Boot V2 and ROM signing keys; keep private halves off build machines and out of the repository.
+- [ ] Generate production FN-DSA (`fn-dsa-512-exp`), Secure Boot V2 and ROM signing keys; keep private halves off build machines and out of the repository.
 - [ ] Build with `MICROTUN_BOOT_PUBKEYS` set, and verify every release key ring contains only approved production public-key fingerprints, not a locally generated development key.
 - [ ] Provision trusted signing keys and image policy only in the bootloader; verify that the application firmware does not embed a redundant signing-key ring.
 - [ ] Increment `SEC_CNT` in every release that fixes a vulnerability on boards with hardware rollback. C5 cannot enforce it yet.

@@ -1,6 +1,6 @@
 //! RP2350 board support for the hardware scenarios: CMSIS-DAP/SWD and UART0.
 //! Bootloader artifacts use checked ELF conversion and ROM secp256k1 sealing;
-//! application artifacts use upstream imgtool (MCUboot P-256).
+//! application artifacts use upstream imgtool and microtun-signer FN-DSA.
 //! Scenarios compose the entire physical flash using the real updater/trailer.
 //!
 //! This module describes the board ([`BOARD`]) and holds the RP-specific

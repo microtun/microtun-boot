@@ -79,6 +79,11 @@ pub mod tlv {
     pub const UUID_VID: u16 = 0x74;
     pub const UUID_CID: u16 = 0x75;
 
+    /// microtun boot's `fn-dsa-512-exp` signature (666 bytes; see
+    /// [`crate::validate`]). Not an upstream TLV: the type is taken from
+    /// MCUboot's vendor-reserved range (`0x00a0..=0xfffe`).
+    pub const FN_DSA_512_EXP_SIG: u16 = 0xf206;
+
     /// TLVs that may legitimately live in the unprotected area (MCUboot's
     /// `allowed_unprot_tlvs`). Anything else found there is rejected, because
     /// it would not be covered by the signature.
@@ -88,6 +93,7 @@ pub mod tlv {
     /// protected area. It lists exactly one of the two X25519 key-exchange
     /// TLVs depending on `MCUBOOT_HMAC_SHA512`; both are kept because
     /// encryption is unsupported and either one is ignored.
+    /// [`FN_DSA_512_EXP_SIG`] is microtun boot's addition.
     pub const ALLOWED_UNPROTECTED: &[u16] = &[
         KEYHASH,
         PUBKEY,
@@ -99,6 +105,7 @@ pub mod tlv {
         ECDSA_SIG,
         RSA3072_PSS,
         ED25519,
+        FN_DSA_512_EXP_SIG,
         ENC_RSA2048,
         ENC_KW,
         ENC_EC256,

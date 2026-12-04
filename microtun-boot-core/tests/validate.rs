@@ -21,8 +21,10 @@ fn max() -> u32 {
         .max_image_size()
 }
 
-fn imgtool_key() -> PublicKey {
-    PublicKey::from_spki_der(include_bytes!("data/test-p256.pub.der")).unwrap()
+/// The microtun-signer key (`data/test-fn-dsa-512.pem`, a local-store key)
+/// that signed the `data/signed*.bin` fixtures through the host tools.
+fn fixture_key() -> PublicKey {
+    PublicKey::from_spki_der(include_bytes!("data/test-fn-dsa-512.pub.der")).unwrap()
 }
 
 fn replace_signature(image: &mut Vec<u8>, replacement: &[u8], kind: u16) {
@@ -34,7 +36,7 @@ fn replace_signature(image: &mut Vec<u8>, replacement: &[u8], kind: u16) {
     while off < image.len() {
         let tag = u16::from_le_bytes(image[off..off + 2].try_into().unwrap());
         let len = u16::from_le_bytes(image[off + 2..off + 4].try_into().unwrap()) as usize;
-        if tag == tlv::ECDSA_SIG {
+        if tag == tlv::FN_DSA_512_EXP_SIG {
             image.splice(off + 4..off + 4 + len, replacement.iter().copied());
             image[off..off + 2].copy_from_slice(&kind.to_le_bytes());
             image[off + 2..off + 4].copy_from_slice(&(replacement.len() as u16).to_le_bytes());
@@ -48,28 +50,34 @@ fn replace_signature(image: &mut Vec<u8>, replacement: &[u8], kind: u16) {
 }
 
 #[test]
-fn p256_public_key_encoding_and_validation() {
+fn fn_dsa_public_key_encoding_and_validation() {
+    use microtun_boot_core::validate::{FN_DSA_512_SPKI_LEN, FN_DSA_512_SPKI_PREFIX};
     use sha2::{Digest as _, Sha256};
-    let der = include_bytes!("data/test-p256.pub.der");
-    let key = imgtool_key();
+    let der = include_bytes!("data/test-fn-dsa-512.pub.der");
+    assert_eq!(der.len(), FN_DSA_512_SPKI_LEN);
+    assert_eq!(der[..20], FN_DSA_512_SPKI_PREFIX);
+    let key = fixture_key();
     assert_eq!(key.key_hash().as_slice(), &Sha256::digest(der)[..]);
-    assert_eq!(key.as_bytes().as_slice(), &der[26..]);
+    assert_eq!(key.as_bytes().as_slice(), &der[20..]);
+    assert_eq!(key.as_bytes()[0], 0x09, "degree 512");
     assert_eq!(
         PublicKey::from_raw(key.as_bytes()).unwrap().key_hash(),
         key.key_hash()
     );
-    for len in [0, 26, 90, 92] {
+    for len in [0, 20, 916, 918] {
         let mut truncated = der.to_vec();
         truncated.resize(len, 0);
         assert!(PublicKey::from_spki_der(&truncated).is_err());
     }
-    let mut wrong_curve = *der;
-    wrong_curve[22] ^= 1;
-    assert!(PublicKey::from_spki_der(&wrong_curve).is_err());
-    assert!(PublicKey::from_raw(&[0u8; 65]).is_err());
-    let mut off_curve = [0u8; 65];
-    off_curve[0] = 4;
-    assert!(PublicKey::from_raw(&off_curve).is_err());
+    // Another algorithm OID.
+    let mut wrong_oid = *der;
+    wrong_oid[14] ^= 1;
+    assert!(PublicKey::from_spki_der(&wrong_oid).is_err());
+    // Wrong degree byte, and coefficients out of range.
+    let mut wrong_degree = *key.as_bytes();
+    wrong_degree[0] = 0x0a;
+    assert!(PublicKey::from_raw(&wrong_degree).is_err());
+    assert!(PublicKey::from_raw(&[0xff; 897]).is_err());
 }
 
 #[test]
@@ -117,69 +125,114 @@ fn security_config_fingerprint_tracks_effective_authentication_config() {
     );
 
     // Lock the wire-handoff fingerprint encoding across bootloader/application
-    // version skew. This key is the checked-in imgtool SPKI fixture.
+    // version skew. This key is the checked-in microtun-signer SPKI fixture.
     let vector_policy = Policy {
         min_version: Some(ImageVersion::new(1, 2, 3, 99)),
         min_security_counter: Some(7),
         vid: Some([1; 16]),
         cid: Some([2; 16]),
     };
-    let vector = security_config_fingerprint(&[imgtool_key()], &vector_policy);
+    let vector = security_config_fingerprint(&[fixture_key()], &vector_policy);
     assert_eq!(
         *vector.as_bytes(),
         [
-            0x37, 0x74, 0xB1, 0xF1, 0xDF, 0x02, 0xD2, 0x68, 0xE7, 0xAF, 0xD3, 0x56, 0x99, 0x7A,
-            0x30, 0x18, 0xDB, 0x91, 0x9C, 0x5C, 0x78, 0xF9, 0xD1, 0x7C, 0x5C, 0x5C, 0xF4, 0x66,
-            0x21, 0x94, 0x35, 0x4E
+            0x39, 0xD6, 0x73, 0xBB, 0xE5, 0x4C, 0xFA, 0x9B, 0x6A, 0xD7, 0x5C, 0x18, 0x5D, 0x77,
+            0x2F, 0xA5, 0x49, 0x2F, 0x6C, 0x96, 0x9E, 0xCB, 0x07, 0x9B, 0xAD, 0x2E, 0xFD, 0xC6,
+            0x96, 0xB4, 0xBE, 0x32
         ]
     );
 }
 
 #[test]
-fn ecdsa_requires_der_and_a_single_image_hash() {
-    use p256::ecdsa::{
-        Signature,
-        signature::{Signer, hazmat::PrehashSigner},
-    };
+fn fn_dsa_requires_the_firmware_profile() {
+    use fn_dsa::{HASH_ID_RAW, HASH_ID_SHA256, HASH_ID_SHA512};
+    use microtun_boot_core::validate::FN_DSA_CONTEXT;
     use sha2::{Digest as _, Sha256};
     let base = build_image(&Spec::new((1, 0, 0, 0), 5000, 1));
     let keys = [public_key(&signing_key())];
-    let digest = Sha256::digest(&base[..32 + 5000]);
+    let digest: [u8; 32] = Sha256::digest(&base[..32 + 5000]).into();
     let check =
         |image: &[u8]| validate_image(&mut slot_with(image), &keys, &Policy::default(), max());
-    let signature: Signature = signing_key().sign_prehash(&digest).unwrap();
+    let key = signing_key();
     let mut image = base.clone();
-    replace_signature(&mut image, signature.to_der().as_bytes(), tlv::ECDSA_SIG);
+    replace_signature(
+        &mut image,
+        &key.sign_digest(&digest),
+        tlv::FN_DSA_512_EXP_SIG,
+    );
     check(&image).unwrap();
 
-    // Signer hashes the already computed digest again, which must not authenticate.
-    let double_hash: Signature = signing_key().sign(&digest);
-    replace_signature(&mut image, double_hash.to_der().as_bytes(), tlv::ECDSA_SIG);
-    assert_eq!(
-        check(&image),
-        Err(Error::Image(ImageError::SignatureInvalid))
-    );
-    for bad in [vec![], vec![0; 73]] {
+    // Only microtun-signer's exact signing profile verifies.
+    for wrong in [
+        key.sign_with(b"", &HASH_ID_SHA256, &digest),
+        key.sign_with(b"microtun-firmware-v2", &HASH_ID_SHA256, &digest),
+        key.sign_with(FN_DSA_CONTEXT, &HASH_ID_SHA512, &digest),
+        key.sign_with(FN_DSA_CONTEXT, &HASH_ID_RAW, &digest),
+        key.sign_with(FN_DSA_CONTEXT, &HASH_ID_RAW, &base[..32 + 5000]),
+        other_signing_key().sign_digest(&digest),
+    ] {
         let mut image = base.clone();
-        replace_signature(&mut image, &bad, tlv::ECDSA_SIG);
-        assert_eq!(
-            check(&image),
-            Err(Error::Image(ImageError::InvalidTlvLength(tlv::ECDSA_SIG)))
-        );
-    }
-    for bad in [vec![0; 70], signature.to_bytes().to_vec()] {
-        let mut image = base.clone();
-        replace_signature(&mut image, &bad, tlv::ECDSA_SIG);
+        replace_signature(&mut image, &wrong, tlv::FN_DSA_512_EXP_SIG);
         assert_eq!(
             check(&image),
             Err(Error::Image(ImageError::SignatureInvalid))
         );
     }
-    // An Ed25519 TLV is recognised by the parser but cannot satisfy P-256 validation.
-    replace_signature(&mut image, &[0; 64], tlv::ED25519);
+    // Only the fixed-size encoding is accepted.
+    let good = key.sign_digest(&digest);
+    for bad in [vec![], good[..665].to_vec(), [&good[..], &[0]].concat()] {
+        let mut image = base.clone();
+        replace_signature(&mut image, &bad, tlv::FN_DSA_512_EXP_SIG);
+        assert_eq!(
+            check(&image),
+            Err(Error::Image(ImageError::InvalidTlvLength(
+                tlv::FN_DSA_512_EXP_SIG
+            )))
+        );
+    }
+    let mut garbage = good.clone();
+    garbage[0] = 0x3a; // header of a degree-1024 signature
+    for bad in [vec![0; 666], vec![0xff; 666], garbage] {
+        let mut image = base.clone();
+        replace_signature(&mut image, &bad, tlv::FN_DSA_512_EXP_SIG);
+        assert_eq!(
+            check(&image),
+            Err(Error::Image(ImageError::SignatureInvalid))
+        );
+    }
+    // Other algorithms' signature TLVs cannot satisfy validation.
+    for kind in [tlv::ECDSA_SIG, tlv::ED25519] {
+        let mut image = image.clone();
+        replace_signature(&mut image, &[0; 64], kind);
+        assert_eq!(
+            check(&image),
+            Err(Error::Image(ImageError::MissingSignature))
+        );
+    }
+}
+
+#[test]
+fn full_public_key_tlv_names_the_key() {
+    let keys = [public_key(&other_signing_key()), public_key(&signing_key())];
+    let mut spec = Spec::new((1, 0, 0, 0), 3000, 4);
+    spec.pubkey_tlv = true;
+    let v = validate_image(
+        &mut slot_with(&build_image(&spec)),
+        &keys,
+        &Policy::default(),
+        max(),
+    )
+    .unwrap();
+    assert_eq!(v.key_index(), 1);
+    spec.key = untrusted_signing_key();
     assert_eq!(
-        check(&image),
-        Err(Error::Image(ImageError::MissingSignature))
+        validate_image(
+            &mut slot_with(&build_image(&spec)),
+            &keys,
+            &Policy::default(),
+            max()
+        ),
+        Err(Error::Image(ImageError::UnknownKey))
     );
 }
 
@@ -197,8 +250,10 @@ fn trailer_layout_matches_upstream() {
     assert_eq!(t.max_image_size(), s - SECTOR as u32);
 }
 
+/// imgtool's unsigned output plus the host tools' signature TLVs, signed by
+/// microtun-signer.
 #[test]
-fn accepts_imgtool_image_with_policy() {
+fn accepts_host_tool_image_with_policy() {
     let mut f = slot_with(include_bytes!("data/signed.bin"));
     let policy = Policy {
         min_version: Some(ImageVersion::new(1, 2, 0, 0)),
@@ -207,7 +262,7 @@ fn accepts_imgtool_image_with_policy() {
     }
     .with_imgtool_ids("example.com", "esp32c3-app")
     .unwrap();
-    let keys = [public_key(&other_signing_key()), imgtool_key()];
+    let keys = [public_key(&other_signing_key()), fixture_key()];
     let v = validate_image(&mut f, &keys, &policy, max()).unwrap();
     assert_eq!(v.key_index(), 1);
     assert_eq!(v.header().hdr_size, 0x1000);
@@ -246,13 +301,6 @@ fn accepts_imgtool_image_with_policy() {
 }
 
 #[test]
-fn accepts_imgtool_full_public_key_tlv() {
-    let mut f = slot_with(include_bytes!("data/signed-pubkey.bin"));
-    let v = validate_image(&mut f, &[imgtool_key()], &Policy::default(), max()).unwrap();
-    assert_eq!(v.header().version, ImageVersion::new(0, 9, 0, 0));
-}
-
-#[test]
 fn reads_imgtool_confirmed_trailer() {
     let mut f = slot_with(include_bytes!("data/signed-padded-confirmed.bin"));
     let t = Trailer::for_slot::<SimFlash>(SLOT_SIZE as u32).unwrap();
@@ -260,7 +308,7 @@ fn reads_imgtool_confirmed_trailer() {
     assert_eq!(s.magic, MagicState::Good);
     assert_eq!(s.image_ok, Flag::Set);
     assert_eq!(s.copy_done, Flag::Unset);
-    validate_image(&mut f, &[imgtool_key()], &Policy::default(), max()).unwrap();
+    validate_image(&mut f, &[fixture_key()], &Policy::default(), max()).unwrap();
 }
 
 #[test]

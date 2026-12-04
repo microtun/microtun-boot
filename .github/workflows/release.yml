@@ -19,11 +19,14 @@ env:
   # Signing key IDs and their corresponding SHA-256 pins for microtun boot releases
   # Pinned trust anchors: lowercase hex SHA-256 of each key's DER
   # SubjectPublicKeyInfo, i.e.
-  #   openssl pkey -pubin -in key.pub.pem -outform DER | sha256sum
-  MICROTUN_BOOT_DEV_KEY_ID: microtun-boot-dev-p256-v1
-  MICROTUN_BOOT_DEV_KEY_SHA256: "a89e7d83fe6b0c218bf097edb17d9127cca7e02c25853116dff2f8ee11967ad3"
-  MICROTUN_BOOT_RELEASE_KEY_ID: microtun-boot-release-p256-v1
-  MICROTUN_BOOT_RELEASE_KEY_SHA256: "55145461ccfb06a7529082a222653350b4368ebb007ab95b6429b5eb910b2d3c"
+  #   sed '/^-----/d' key.pub.pem | base64 -d | sha256sum
+  # (OpenSSL cannot parse the FN-DSA firmware keys.)
+  # The FN-DSA firmware pins are all-zero placeholders, which the release
+  # rejects, until microtun-boot-{dev,release}-fn-dsa-512-v1 are provisioned.
+  MICROTUN_BOOT_DEV_KEY_ID: microtun-boot-dev-fn-dsa-512-v1
+  MICROTUN_BOOT_DEV_KEY_SHA256: "0000000000000000000000000000000000000000000000000000000000000000"
+  MICROTUN_BOOT_RELEASE_KEY_ID: microtun-boot-release-fn-dsa-512-v1
+  MICROTUN_BOOT_RELEASE_KEY_SHA256: "0000000000000000000000000000000000000000000000000000000000000000"
   MICROTUN_BOOT_DEV_ESP32C3_SBV2_KEY_ID: microtun-boot-dev-esp32c3-sbv2-rsa3072-v1
   MICROTUN_BOOT_DEV_ESP32C3_SBV2_KEY_SHA256: "55c316f9d366827c23334bc98233a1186bc0c3fca8d29c7a96ea652c6fa36432"
   MICROTUN_BOOT_RELEASE_ESP32C3_SBV2_KEY_ID: microtun-boot-release-esp32c3-sbv2-rsa3072-v1
@@ -134,7 +137,7 @@ jobs:
           "$RUNNER_TEMP/microtun-signer-linux-amd64" --version
           echo "MICROTUN_SIGNER=$RUNNER_TEMP/microtun-signer-linux-amd64" >> "$GITHUB_ENV"
 
-      # Only the two P-256 firmware verification keys are embedded in the
+      # Only the two FN-DSA firmware verification keys are embedded in the
       # bootloaders, so they must match the pinned fingerprints before any
       # build uses them. The board-specific ROM keys are pinned in `sign`.
       - name: Fetch and pin firmware public keys
@@ -159,15 +162,23 @@ jobs:
             fi
             out="pubkeys/$profile.pub.pem"
             "$MICROTUN_SIGNER" public-key --url "$MICROTUN_SIGNER_URL" --key-id "$id" > "$out"
-            actual="$(openssl pkey -pubin -in "$out" -outform DER | sha256sum | cut -d' ' -f1)"
+            der="pubkeys/$profile.pub.der"
+            sed '/^-----/d' "$out" | base64 -d > "$der"
+            actual="$(sha256sum < "$der" | cut -d' ' -f1)"
             if [[ "$actual" != "$expected" ]]; then
               echo "::error::Signer key $id has fingerprint $actual, but $fp_var pins $expected"
               exit 1
             fi
-            if ! openssl pkey -pubin -in "$out" -noout -text | grep -qF 'ASN1 OID: prime256v1'; then
-              echo "::error::Signer key $id ($key_var) must be a P-256 key"
+            # microtun-signer's fn-dsa-512-exp SPKI: provisional OID
+            # 1.3.9999.206.512, then the 897-byte key whose first byte is the
+            # degree (0x09). The bootloader build decodes the key itself.
+            prefix="$(head -c 21 "$der" | od -An -tx1 | tr -d ' \n')"
+            if [[ "$(wc -c < "$der")" -ne 917 \
+                  || "$prefix" != "30820391300906072bce0f814e8400038203820009" ]]; then
+              echo "::error::Signer key $id ($key_var) must be an fn-dsa-512-exp key"
               exit 1
             fi
+            rm "$der"
             echo "$key_var=$id matches pinned SHA-256 $expected"
           done
           if cmp -s pubkeys/dev.pub.pem pubkeys/release.pub.pem; then

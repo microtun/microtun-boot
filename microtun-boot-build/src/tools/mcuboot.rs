@@ -1,19 +1,101 @@
 //! Upstream imgtool image assembly, signed through microtun-signer (local
-//! development keys or a signer service), followed by P-256 validation.
+//! development keys or a signer service) with an `fn-dsa-512-exp` key,
+//! followed by validation.
+//!
+//! imgtool knows nothing of FN-DSA. It builds the header, body, protected
+//! TLVs, `SHA256` TLV and (with `--pad`) the trailer, unsigned. The digest
+//! is checked against the `SHA256` TLV, signed by microtun-signer, and the
+//! `KEYHASH` and [`FN_DSA_512_EXP_SIG`] TLVs are appended here.
 use super::{
     bytes, half,
     signer::{FIRMWARE_DEV_KEY, Signer},
     word,
 };
+use crate::{FIRMWARE_KEY_ALGORITHM, FN_DSA_512_PUBLIC_KEY_LEN, fn_dsa_512_raw_key};
 use anyhow::{Context, Result, ensure};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use p256::{
-    PublicKey,
-    ecdsa::{Signature, VerifyingKey, signature::hazmat::PrehashVerifier},
-    pkcs8::{DecodePublicKey, EncodePublicKey},
-};
+use fn_dsa_vrfy::{DomainContext, HASH_ID_SHA256, VerifyingKey as _, VerifyingKey512};
 use sha2::{Digest, Sha256};
 use std::process::Command;
+
+/// `IMAGE_TLV_KEYHASH`.
+pub const KEYHASH: u16 = 0x01;
+/// `IMAGE_TLV_PUBKEY`.
+pub const PUBKEY: u16 = 0x02;
+/// `IMAGE_TLV_SHA256`.
+pub const SHA256: u16 = 0x10;
+/// `IMAGE_TLV_SIG_PURE`.
+pub const SIG_PURE: u16 = 0x25;
+/// microtun boot's vendor-range `fn-dsa-512-exp` signature TLV. Must match
+/// `microtun_boot_core::image::tlv::FN_DSA_512_EXP_SIG`.
+pub const FN_DSA_512_EXP_SIG: u16 = 0xf206;
+/// Fixed-size `fn-dsa-512-exp` signature length.
+pub const FN_DSA_512_SIGNATURE_LEN: usize = 666;
+/// microtun-signer's fixed firmware signing context.
+pub const FN_DSA_CONTEXT: &[u8] = b"microtun-firmware-v1";
+
+const TLV_INFO_MAGIC: u16 = 0x6907;
+const TLV_PROT_INFO_MAGIC: u16 = 0x6908;
+
+/// A firmware signing key's public half: microtun-signer's `fn-dsa-512-exp`
+/// `SubjectPublicKeyInfo`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FirmwarePublicKey {
+    spki: Vec<u8>,
+    raw: [u8; FN_DSA_512_PUBLIC_KEY_LEN],
+}
+
+impl FirmwarePublicKey {
+    pub fn from_spki_der(der: &[u8]) -> Result<Self> {
+        let raw = fn_dsa_512_raw_key(der).with_context(|| {
+            format!(
+                "not a microtun-signer {FIRMWARE_KEY_ALGORITHM} public key ({} bytes)",
+                der.len()
+            )
+        })?;
+        Ok(Self {
+            spki: der.to_vec(),
+            raw,
+        })
+    }
+
+    /// From `microtun-signer public-key` output.
+    pub fn from_pem(pem: &str) -> Result<Self> {
+        let pem = pem::parse(pem).context("invalid public key PEM")?;
+        ensure!(pem.tag() == "PUBLIC KEY", "expected a PUBLIC KEY PEM");
+        Self::from_spki_der(pem.contents())
+    }
+
+    /// The DER `SubjectPublicKeyInfo` (the `PUBKEY` TLV value).
+    pub fn spki_der(&self) -> &[u8] {
+        &self.spki
+    }
+
+    /// SHA-256 of the DER `SubjectPublicKeyInfo` (the `KEYHASH` TLV value).
+    pub fn key_hash(&self) -> [u8; 32] {
+        Sha256::digest(&self.spki).into()
+    }
+
+    /// Check a signature over a SHA-256 `digest`, as microtun boot does.
+    pub fn verify_digest(&self, digest: &[u8], signature: &[u8]) -> Result<()> {
+        ensure!(digest.len() == 32, "FN-DSA firmware digests are SHA-256");
+        ensure!(
+            signature.len() == FN_DSA_512_SIGNATURE_LEN,
+            "{FIRMWARE_KEY_ALGORITHM} signatures are {FN_DSA_512_SIGNATURE_LEN} bytes, got {}",
+            signature.len()
+        );
+        let key = VerifyingKey512::decode(&self.raw).context("invalid FN-DSA public key")?;
+        ensure!(
+            key.verify(
+                signature,
+                &DomainContext(FN_DSA_CONTEXT),
+                &HASH_ID_SHA256,
+                digest
+            ),
+            "FN-DSA signature mismatch"
+        );
+        Ok(())
+    }
+}
 
 /// MCUboot slot geometry. Board crates provide constructors
 /// (`microtun_boot_tools_esp::geometry()`, etc.).
@@ -74,11 +156,15 @@ fn tlvs(data: &[u8], offset: usize, magic: u16, limit: usize) -> Result<(usize, 
     Ok((end, entries))
 }
 
-pub fn inspect(
-    data: &[u8],
-    geometry: Geometry,
-    public: Option<&VerifyingKey>,
-) -> Result<SignedImage> {
+/// End of the protected TLV area (the signed digest's extent), the unprotected
+/// TLV area's entries and its end.
+struct Layout<'a> {
+    hashed: usize,
+    entries: Tlvs<'a>,
+    end: usize,
+}
+
+fn layout(data: &[u8], geometry: Geometry) -> Result<Layout<'_>> {
     ensure!(
         data.len() >= 32 && data.len() <= geometry.slot as usize && word(data, 0)? == 0x96f3b83d,
         "invalid signed image/header"
@@ -93,37 +179,58 @@ pub fn inspect(
     );
     let mut offset = header + body;
     if protected != 0 {
-        let (end, _) = tlvs(data, offset, 0x6908, limit)?;
+        let (end, _) = tlvs(data, offset, TLV_PROT_INFO_MAGIC, limit)?;
         ensure!(end - offset == protected, "protected TLV size mismatch");
         offset = end;
     }
-    let digest = Sha256::digest(&data[..offset]);
-    let (end, entries) = tlvs(data, offset, 0x6907, limit)?;
-    let der = public.map(|p| p.to_public_key_der()).transpose()?;
+    let (end, entries) = tlvs(data, offset, TLV_INFO_MAGIC, limit)?;
+    Ok(Layout {
+        hashed: offset,
+        entries,
+        end,
+    })
+}
+
+/// Check a signed image's structure, `SHA256` TLV and single
+/// `fn-dsa-512-exp` signature, and with `public` also that the signature is
+/// that key's and the image names it (`KEYHASH` or `PUBKEY`).
+pub fn inspect(
+    data: &[u8],
+    geometry: Geometry,
+    public: Option<&FirmwarePublicKey>,
+) -> Result<SignedImage> {
+    let Layout {
+        hashed,
+        entries,
+        end,
+    } = layout(data, geometry)?;
+    let digest = Sha256::digest(&data[..hashed]);
     let (mut hash, mut signature, mut key) = (false, false, false);
     for (kind, value) in entries {
         match kind {
-            0x10 => {
+            SHA256 => {
                 ensure!(!hash && value == &digest[..], "SHA256 mismatch/duplicate");
                 hash = true;
             }
-            0x01 if der.is_some() => {
-                key |= value == &Sha256::digest(der.as_ref().unwrap().as_bytes())[..];
+            KEYHASH if public.is_some() => {
+                key |= value == public.unwrap().key_hash();
             }
-            0x02 if der.is_some() => {
-                key |= value == der.as_ref().unwrap().as_bytes();
+            PUBKEY if public.is_some() => {
+                key |= value == public.unwrap().spki_der();
             }
-            0x22 => {
-                ensure!(!signature, "duplicate P-256 signature");
-                let sig = Signature::from_der(value).context("invalid P-256 DER signature")?;
+            FN_DSA_512_EXP_SIG => {
+                ensure!(!signature, "duplicate FN-DSA signature");
+                ensure!(
+                    value.len() == FN_DSA_512_SIGNATURE_LEN,
+                    "invalid FN-DSA signature length {}",
+                    value.len()
+                );
                 if let Some(public) = public {
-                    public
-                        .verify_prehash(&digest, &sig)
-                        .context("P-256 signature mismatch")?;
+                    public.verify_digest(&digest, value)?;
                 }
                 signature = true;
             }
-            0x25 => anyhow::bail!("pure signatures are unsupported"),
+            SIG_PURE => anyhow::bail!("pure signatures are unsupported"),
             _ => {}
         }
     }
@@ -133,15 +240,79 @@ pub fn inspect(
     );
     Ok(SignedImage {
         load_address: word(data, 4)?,
-        header_size: header,
-        body_size: body,
+        header_size: usize::from(half(data, 8)?),
+        body_size: word(data, 12)? as usize,
         flags: word(data, 16)?,
         size: end,
     })
 }
 
+/// Add the `KEYHASH` and `FN_DSA_512_EXP_SIG` TLVs to an unsigned imgtool
+/// image whose `SHA256` TLV matches `digest`. With `--pad`, the TLVs take
+/// the place of erased padding in front of the trailer, so the slot image
+/// keeps its size and trailer.
+fn append_signature(
+    unsigned: &[u8],
+    geometry: Geometry,
+    public: &FirmwarePublicKey,
+    signature: &[u8],
+) -> Result<Vec<u8>> {
+    let Layout {
+        hashed,
+        entries,
+        end,
+    } = layout(unsigned, geometry)?;
+    let digest = Sha256::digest(&unsigned[..hashed]);
+    let mut hash = false;
+    for (kind, value) in &entries {
+        match *kind {
+            SHA256 => {
+                ensure!(
+                    !hash && *value == &digest[..],
+                    "imgtool SHA256 TLV mismatch/duplicate"
+                );
+                hash = true;
+            }
+            KEYHASH | PUBKEY | SIG_PURE | FN_DSA_512_EXP_SIG => {
+                anyhow::bail!("imgtool output is already signed (TLV {kind:#x})")
+            }
+            _ => {}
+        }
+    }
+    ensure!(hash, "imgtool did not add a SHA256 TLV");
+    public.verify_digest(&digest, signature)?;
+
+    let mut added = Vec::new();
+    for (kind, value) in [
+        (KEYHASH, &public.key_hash()[..]),
+        (FN_DSA_512_EXP_SIG, signature),
+    ] {
+        added.extend_from_slice(&kind.to_le_bytes());
+        added.extend_from_slice(&u16::try_from(value.len())?.to_le_bytes());
+        added.extend_from_slice(value);
+    }
+    let total = u16::try_from(end - hashed + added.len()).context("TLV area too large")?;
+
+    let mut out = Vec::with_capacity(unsigned.len().max(end + added.len()));
+    out.extend_from_slice(&unsigned[..end]);
+    out[hashed + 2..hashed + 4].copy_from_slice(&total.to_le_bytes());
+    out.extend_from_slice(&added);
+    if unsigned.len() > end {
+        // imgtool --pad: erased bytes up to the trailer.
+        let padding = unsigned
+            .get(end..end + added.len())
+            .context("signature TLVs do not fit in front of the trailer")?;
+        ensure!(
+            padding.iter().all(|&b| b == 0xff),
+            "signature TLVs do not fit in front of the trailer"
+        );
+        out.extend_from_slice(&unsigned[end + added.len()..]);
+    }
+    Ok(out)
+}
+
 pub struct SignOptions {
-    /// Signs the image digest; the key must be P-256.
+    /// Signs the image digest; the key must be `fn-dsa-512-exp`.
     pub signer: Signer,
     pub version: String,
     pub counter: String,
@@ -168,20 +339,6 @@ impl SignOptions {
         Ok(Self::new(geometry, Signer::from_env(FIRMWARE_DEV_KEY)?))
     }
 }
-/// Check a fixed-width `r || s` signature from the signer against its public
-/// key and convert it to the DER form imgtool's `--fix-sig` expects.
-fn checked_der_signature(digest: &[u8], raw: &[u8], public: &VerifyingKey) -> Result<Vec<u8>> {
-    ensure!(
-        raw.len() == 64,
-        "P-256 signing requires a 64-byte r||s signature"
-    );
-    let signature = Signature::from_slice(raw).context("invalid P-256 r||s signature")?;
-    public
-        .verify_prehash(digest, &signature)
-        .context("P-256 signature does not match the signer's public key")?;
-    Ok(signature.to_der().as_bytes().to_vec())
-}
-
 pub fn sign(payload: &[u8], geometry: Geometry, options: &SignOptions) -> Result<Vec<u8>> {
     ensure!(
         geometry.header as usize + payload.len() < geometry.max_image()?,
@@ -189,46 +346,8 @@ pub fn sign(payload: &[u8], geometry: Geometry, options: &SignOptions) -> Result
     );
     let dir = tempfile::tempdir()?;
     let raw = dir.path().join("payload.bin");
-    let signed = dir.path().join("signed.bin");
+    let unsigned = dir.path().join("unsigned.bin");
     std::fs::write(&raw, payload)?;
-    // Both imgtool passes use exactly the same geometry, protected TLVs and
-    // image flags. imgtool's two-pass signing interface avoids reimplementing
-    // its digest and trailer calculations.
-    let build_cmd = || {
-        let mut cmd = Command::new(super::env("IMGTOOL", "imgtool"));
-        cmd.args(["sign", "--sha", "256", "--header-size"])
-            .arg(format!("{:#x}", geometry.header))
-            .args(["--pad-header", "--align"])
-            .arg(geometry.write.to_string())
-            .args(["--max-align", "8", "--max-sectors"])
-            .arg((geometry.slot / geometry.erase).to_string())
-            .arg("--slot-size")
-            .arg(format!("{:#x}", geometry.slot))
-            .arg("--version")
-            .arg(&options.version);
-        let overridden = |name: &str| {
-            options
-                .extra
-                .iter()
-                .any(|arg| arg == name || arg.starts_with(&format!("{name}=")))
-        };
-        for (name, value) in [
-            ("--security-counter", &options.counter),
-            ("--vid", &options.vendor),
-            ("--cid", &options.class),
-        ] {
-            if !overridden(name) {
-                cmd.arg(name).arg(value);
-            }
-        }
-        if let Some(address) = geometry.rom_fixed
-            && !overridden("--rom-fixed")
-        {
-            cmd.arg("--rom-fixed").arg(format!("{address:#x}"));
-        }
-        cmd.args(&options.extra);
-        cmd
-    };
     ensure!(
         !options.extra.iter().any(|arg| [
             "--key",
@@ -236,66 +355,177 @@ pub fn sign(payload: &[u8], geometry: Geometry, options: &SignOptions) -> Result
             "--fix-sig",
             "--fix-sig-pubkey",
             "--vector-to-sign",
+            "--sig-out",
+            "--public-key-format",
             "--pure"
         ]
         .iter()
         .any(|name| arg == name || arg.starts_with(&format!("{name}=")))),
         "extra imgtool arguments cannot override signing parameters"
     );
-    let public_pem = options.signer.public_key()?;
-    let public = PublicKey::from_public_key_pem(&public_pem)
-        .context("firmware signing requires a P-256 microtun-signer key")?;
-    let verifying = VerifyingKey::from(&public);
-    let pub_path = dir.path().join("public.pem");
-    let sig_path = dir.path().join("signature.b64");
-    let digest_path = dir.path().join("digest.bin");
-    std::fs::write(&pub_path, &public_pem)?;
-    let mut cmd = build_cmd();
-    super::run(
-        cmd.args(["--vector-to-sign", "digest"])
-            .arg(&raw)
-            .arg(&digest_path),
-    )?;
-    let digest = std::fs::read(&digest_path)?;
-    ensure!(
-        digest.len() == 32,
-        "imgtool did not export a 32-byte SHA256 digest"
-    );
-    let sig_raw = options.signer.sign_digest(&digest)?;
-    // imgtool's --fix-sig expects DER (base64-encoded), not raw r||s.
-    let signature_der = checked_der_signature(&digest, &sig_raw, &verifying)?;
-    std::fs::write(&sig_path, STANDARD.encode(&signature_der))?;
-    let mut cmd = build_cmd();
-    super::run(
-        cmd.arg("--fix-sig")
-            .arg(&sig_path)
-            .arg("--fix-sig-pubkey")
-            .arg(&pub_path)
-            .arg(&raw)
-            .arg(&signed),
-    )?;
-    let data = std::fs::read(signed)?;
-    inspect(&data, geometry, Some(&verifying))?;
+    let public = FirmwarePublicKey::from_pem(&options.signer.public_key()?).with_context(|| {
+        format!("firmware signing requires a {FIRMWARE_KEY_ALGORITHM} microtun-signer key")
+    })?;
+
+    let mut cmd = Command::new(super::env("IMGTOOL", "imgtool"));
+    cmd.args(["sign", "--sha", "256", "--header-size"])
+        .arg(format!("{:#x}", geometry.header))
+        .args(["--pad-header", "--align"])
+        .arg(geometry.write.to_string())
+        .args(["--max-align", "8", "--max-sectors"])
+        .arg((geometry.slot / geometry.erase).to_string())
+        .arg("--slot-size")
+        .arg(format!("{:#x}", geometry.slot))
+        .arg("--version")
+        .arg(&options.version);
+    let overridden = |name: &str| {
+        options
+            .extra
+            .iter()
+            .any(|arg| arg == name || arg.starts_with(&format!("{name}=")))
+    };
+    for (name, value) in [
+        ("--security-counter", &options.counter),
+        ("--vid", &options.vendor),
+        ("--cid", &options.class),
+    ] {
+        if !overridden(name) {
+            cmd.arg(name).arg(value);
+        }
+    }
+    if let Some(address) = geometry.rom_fixed
+        && !overridden("--rom-fixed")
+    {
+        cmd.arg("--rom-fixed").arg(format!("{address:#x}"));
+    }
+    // No key: imgtool writes the image, its SHA256 TLV and any trailer.
+    super::run(cmd.args(&options.extra).arg(&raw).arg(&unsigned))?;
+    let unsigned = std::fs::read(&unsigned)?;
+
+    let digest = Sha256::digest(&unsigned[..layout(&unsigned, geometry)?.hashed]);
+    let signature = options.signer.sign_digest(&digest)?;
+    public
+        .verify_digest(&digest, &signature)
+        .context("microtun-signer's signature does not match its public key")?;
+    let data = append_signature(&unsigned, geometry, &public, &signature)?;
+    inspect(&data, geometry, Some(&public))?;
     Ok(data)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use p256::ecdsa::{SigningKey, signature::hazmat::PrehashSigner};
+    use fn_dsa::{
+        FN_DSA_LOGN_512, KeyPairGenerator as _, KeyPairGenerator512, SigningKey as _,
+        SigningKey512, sign_key_size,
+    };
+
+    const GEOMETRY: Geometry = Geometry {
+        header: 0x20,
+        slot: 0x8000,
+        erase: 0x1000,
+        write: 4,
+        rom_fixed: None,
+        class: "test",
+    };
+
+    fn key_pair() -> (Vec<u8>, FirmwarePublicKey) {
+        let mut secret = vec![0; sign_key_size(FN_DSA_LOGN_512)];
+        let mut raw = [0; FN_DSA_512_PUBLIC_KEY_LEN];
+        KeyPairGenerator512::default().keygen(
+            FN_DSA_LOGN_512,
+            &mut rand_core::OsRng,
+            &mut secret,
+            &mut raw,
+        );
+        let spki = [&crate::FN_DSA_512_SPKI_PREFIX[..], &raw[..]].concat();
+        (secret, FirmwarePublicKey::from_spki_der(&spki).unwrap())
+    }
+
+    fn sign(secret: &[u8], context: &[u8], digest: &[u8]) -> Vec<u8> {
+        let mut key = SigningKey512::decode(secret).unwrap();
+        let mut signature = vec![0; FN_DSA_512_SIGNATURE_LEN];
+        key.sign(
+            &mut rand_core::OsRng,
+            &DomainContext(context),
+            &HASH_ID_SHA256,
+            digest,
+            &mut signature,
+        )
+        .unwrap();
+        signature
+    }
+
+    /// What `imgtool sign` without a key writes: header, body and the
+    /// SHA256 TLV, optionally padded to the slot with a trailer.
+    fn unsigned_image(pad: bool) -> Vec<u8> {
+        let mut image = vec![0; 0x20];
+        image[..4].copy_from_slice(&0x96f3b83du32.to_le_bytes());
+        image[8..10].copy_from_slice(&0x20u16.to_le_bytes());
+        image[12..16].copy_from_slice(&100u32.to_le_bytes());
+        image.extend((0..100).map(|i| i as u8));
+        let digest = Sha256::digest(&image);
+        image.extend_from_slice(&TLV_INFO_MAGIC.to_le_bytes());
+        image.extend_from_slice(&40u16.to_le_bytes());
+        image.extend_from_slice(&SHA256.to_le_bytes());
+        image.extend_from_slice(&32u16.to_le_bytes());
+        image.extend_from_slice(&digest);
+        if pad {
+            image.resize(GEOMETRY.slot as usize - 16, 0xff);
+            image.extend_from_slice(&[0x77; 16]); // stand-in for the trailer
+        }
+        image
+    }
 
     #[test]
-    fn signer_p256_signature_is_der_encoded_and_checked() {
-        let signer = SigningKey::from_bytes((&[42u8; 32]).into()).unwrap();
-        let public = VerifyingKey::from(&signer);
-        let digest = [17u8; 32];
-        let signature: Signature = signer.sign_prehash(&digest).unwrap();
-        let raw = signature.to_bytes();
-        let der = checked_der_signature(&digest, &raw, &public).unwrap();
-        public
-            .verify_prehash(&digest, &Signature::from_der(&der).unwrap())
-            .unwrap();
-        assert!(checked_der_signature(&[18; 32], &raw, &public).is_err());
-        assert!(checked_der_signature(&digest, &[0; 63], &public).is_err());
+    fn signature_tlvs_are_appended_and_checked() {
+        let (secret, public) = key_pair();
+        for pad in [false, true] {
+            let unsigned = unsigned_image(pad);
+            let digest = Sha256::digest(&unsigned[..0x20 + 100]);
+            let signature = sign(&secret, FN_DSA_CONTEXT, &digest);
+            let signed = append_signature(&unsigned, GEOMETRY, &public, &signature).unwrap();
+            let info = inspect(&signed, GEOMETRY, Some(&public)).unwrap();
+            assert_eq!(
+                info.size,
+                0x20 + 100 + 40 + 36 + 4 + FN_DSA_512_SIGNATURE_LEN
+            );
+            if pad {
+                assert_eq!(signed.len(), unsigned.len());
+                assert_eq!(&signed[signed.len() - 16..], &[0x77; 16]);
+            } else {
+                assert_eq!(signed.len(), info.size);
+            }
+            inspect(&signed, GEOMETRY, None).unwrap();
+            let (_, other) = key_pair();
+            assert!(inspect(&signed, GEOMETRY, Some(&other)).is_err());
+            assert!(append_signature(&signed, GEOMETRY, &public, &signature).is_err());
+        }
+    }
+
+    #[test]
+    fn signer_output_must_be_a_firmware_signature_of_the_digest() {
+        let (secret, public) = key_pair();
+        let unsigned = unsigned_image(false);
+        let digest = Sha256::digest(&unsigned[..0x20 + 100]);
+        for bad in [
+            sign(&secret, b"", &digest),
+            sign(&secret, FN_DSA_CONTEXT, &[0; 32]),
+            sign(&key_pair().0, FN_DSA_CONTEXT, &digest),
+            sign(&secret, FN_DSA_CONTEXT, &digest)[..665].to_vec(),
+        ] {
+            assert!(append_signature(&unsigned, GEOMETRY, &public, &bad).is_err());
+        }
+    }
+
+    #[test]
+    fn only_fn_dsa_512_public_keys_are_accepted() {
+        let (_, public) = key_pair();
+        let pem = pem::encode(&pem::Pem::new("PUBLIC KEY", public.spki_der()));
+        assert_eq!(FirmwarePublicKey::from_pem(&pem).unwrap(), public);
+        let mut wrong_oid = public.spki_der().to_vec();
+        wrong_oid[14] ^= 1;
+        assert!(FirmwarePublicKey::from_spki_der(&wrong_oid).is_err());
+        assert!(FirmwarePublicKey::from_spki_der(&public.spki_der()[..916]).is_err());
     }
 }

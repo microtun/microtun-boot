@@ -4,14 +4,17 @@
   <img src="assets/microtun-boot-mascot.png" alt="microtun boot mascot: a microchip superhero with a security shield climbing toward an upgrade arrow" width="280">
 </p>
 
-A secure boot bootloader written in Rust, compatible with
-[MCUboot](https://github.com/mcu-tools/mcuboot)'s on-flash formats, so
-`imgtool sign` output works unchanged. On every boot it authenticates the
-application before starting it, carries out any pending upgrade, and never
-boots an image that fails verification.
+A secure boot bootloader written in Rust, using
+[MCUboot](https://github.com/mcu-tools/mcuboot)'s on-flash formats (image
+header, TLVs, trailer) with a post-quantum signature. On every boot it
+authenticates the application before starting it, carries out any pending
+upgrade, and never boots an image that fails verification.
 
-- **Signatures:** ECDSA P-256 over SHA-256 only. Encrypted and compressed
-  images are rejected.
+- **Signatures:** FN-DSA-512 over SHA-256 only, using microtun-signer's
+  experimental `fn-dsa-512-exp` profile (pre-standard FIPS 206 draft). Images
+  are built by `imgtool` and signed by the board tools through
+  [microtun-signer](SIGNING.md); imgtool and stock MCUboot cannot sign or
+  verify them. Encrypted and compressed images are rejected.
 - **Upgrade strategies:** swap-using-scratch (test/permanent, revert,
   power-fail resume), overwrite-only, direct-XIP with or without revert.
 - **Policy:** downgrade prevention, minimum version, hardware security counter
@@ -34,7 +37,7 @@ affiliated with MCUboot. Read [SECURITY.md](SECURITY.md) and
 ## Requirements
 
 You need Rust **1.95+**, `imgtool` and the
-[microtun-signer](https://github.com/microtun/microtun-signer) CLI (0.13+) on
+[microtun-signer](https://github.com/microtun/microtun-signer) CLI (0.15+) on
 your `PATH`. Each board README lists its Rust target and any extra tools.
 
 ```sh

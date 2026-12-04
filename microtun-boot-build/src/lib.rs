@@ -3,7 +3,7 @@
 //! Build scripts use a `[build-dependencies]` entry with no features; board
 //! tools and HIL enable `tools`, and CLI binaries also enable `cli`.
 //!
-//! * [`emit_public_keys`] embeds the trusted ECDSA P-256 keys as
+//! * [`emit_public_keys`] embeds the trusted `fn-dsa-512-exp` keys as
 //!   `$OUT_DIR/keys.rs`, by default the local development key from
 //!   microtun-signer's local store.
 //! * [`selected_chip`] and [`publish_chip`] (platform crates) and
@@ -45,9 +45,37 @@ pub fn write_out(name: &str, contents: impl AsRef<[u8]>) -> PathBuf {
 /// (optionally `local:/absolute/dir`), and the default signer URL.
 pub const LOCAL_SIGNER_URL: &str = "local:";
 
-/// Key ID of the local development P-256 key that signs MCUboot images and
-/// that bootloader builds trust when `MICROTUN_BOOT_PUBKEYS` is unset.
-pub const FIRMWARE_DEV_KEY_ID: &str = "microtun-boot-local-p256";
+/// Key ID of the local development `fn-dsa-512-exp` key that signs MCUboot
+/// images and that bootloader builds trust when `MICROTUN_BOOT_PUBKEYS` is
+/// unset.
+pub const FIRMWARE_DEV_KEY_ID: &str = "microtun-boot-local-fn-dsa-512";
+
+/// microtun-signer's algorithm name for firmware keys
+/// (`microtun-signer local init --algorithm ...`).
+pub const FIRMWARE_KEY_ALGORITHM: &str = "fn-dsa-512-exp";
+
+/// Length of a raw `fn-dsa-512-exp` verifying key.
+pub const FN_DSA_512_PUBLIC_KEY_LEN: usize = 897;
+
+/// DER `SubjectPublicKeyInfo` prefix of microtun-signer's `fn-dsa-512-exp`
+/// keys: the provisional OID `1.3.9999.206.512`, absent parameters, and a
+/// BIT STRING holding the raw verifying key. Must match
+/// `microtun_boot_core::validate::FN_DSA_512_SPKI_PREFIX`.
+pub const FN_DSA_512_SPKI_PREFIX: [u8; 20] = [
+    0x30, 0x82, 0x03, 0x91, 0x30, 0x09, 0x06, 0x07, 0x2b, 0xce, 0x0f, 0x81, 0x4e, 0x84, 0x00, 0x03,
+    0x82, 0x03, 0x82, 0x00,
+];
+
+/// The raw verifying key of a DER `fn-dsa-512-exp` `SubjectPublicKeyInfo`
+/// (917 bytes), or `None` if `der` is anything else, including a key that
+/// does not decode (wrong degree, out-of-range coefficients).
+pub fn fn_dsa_512_raw_key(der: &[u8]) -> Option<[u8; FN_DSA_512_PUBLIC_KEY_LEN]> {
+    use fn_dsa_vrfy::VerifyingKey as _;
+    let raw: [u8; FN_DSA_512_PUBLIC_KEY_LEN] =
+        der.strip_prefix(&FN_DSA_512_SPKI_PREFIX)?.try_into().ok()?;
+    fn_dsa_vrfy::VerifyingKey512::decode(&raw)?;
+    Some(raw)
+}
 
 /// Selects the MCUboot firmware key ID, ahead of `MICROTUN_SIGNER_KEY_ID`.
 pub const FIRMWARE_KEY_ID_ENV: &str = "MICROTUN_BOOT_KEY_ID";
@@ -57,14 +85,14 @@ pub fn is_local_signer_url(url: &str) -> bool {
     url.starts_with(LOCAL_SIGNER_URL)
 }
 
-/// Read the ECDSA P-256 public keys listed (comma separated) in
+/// Read the `fn-dsa-512-exp` public keys listed (comma separated) in
 /// `MICROTUN_BOOT_PUBKEYS` and generate `$OUT_DIR/keys.rs` with
-/// `pub const PUBLIC_KEYS: [[u8; 65]; N]`.
+/// `pub const PUBLIC_KEYS: [[u8; 897]; N]` (raw verifying keys).
 ///
-/// Accepted formats are SPKI PEM (`microtun-signer public-key`, or
-/// `imgtool getpub -k <key> -e pem`) and raw (`imgtool getpub -e raw`).
-/// Relative paths are relative to the package being built (Cargo runs build
-/// scripts there).
+/// Keys are SPKI PEM files as `microtun-signer public-key` exports them, or
+/// the same `SubjectPublicKeyInfo` as DER. Relative paths are relative to the
+/// package being built (Cargo runs build scripts there). Every key is decoded
+/// here, so a bad key fails the build rather than the boot.
 ///
 /// When `MICROTUN_BOOT_PUBKEYS` is unset, the build trusts one key from
 /// microtun-signer's local store: `MICROTUN_BOOT_KEY_ID`, `MICROTUN_SIGNER_KEY_ID`
@@ -72,11 +100,6 @@ pub fn is_local_signer_url(url: &str) -> bool {
 /// (default `local:`); the same key that signs applications by default. A build never takes a key from a signer *service*: with a
 /// service URL configured, `MICROTUN_BOOT_PUBKEYS` must name the pinned key.
 pub fn emit_public_keys() {
-    const SPKI_PREFIX: [u8; 26] = [
-        0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08,
-        0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
-    ];
-
     for var in [
         "MICROTUN_BOOT_PUBKEYS",
         "MICROTUN_SIGNER",
@@ -105,35 +128,46 @@ pub fn emit_public_keys() {
         let data = fs::read(path).unwrap_or_else(|e| {
             panic!("cannot read public key {path}: {e} (set MICROTUN_BOOT_PUBKEYS)")
         });
-        let der = if data.starts_with(b"-----BEGIN") {
-            let pem = pem::parse(&data).unwrap_or_else(|e| panic!("{path}: invalid PEM: {e}"));
-            if pem.tag() != "PUBLIC KEY" {
-                panic!(
-                    "{path}: expected a PUBLIC KEY, found {}; export it with `microtun-signer public-key`",
-                    pem.tag()
-                );
-            }
-            pem.contents().to_vec()
-        } else {
-            data
-        };
-        let raw: [u8; 65] = match der.len() {
-            65 if der[0] == 0x04 => der.try_into().unwrap(),
-            91 if der.starts_with(&SPKI_PREFIX) && der[26] == 0x04 => der[26..].try_into().unwrap(),
-            n => panic!("{path}: not an ECDSA P-256 public key ({n} bytes)"),
-        };
-        keys.push(raw);
+        keys.push(parse_public_key(path, &data));
     }
     if keys.is_empty() {
         panic!("MICROTUN_BOOT_PUBKEYS lists no keys");
     }
+    write_out("keys.rs", public_keys_source(&keys));
+}
 
-    let mut out = format!("pub const PUBLIC_KEYS: [[u8; 65]; {}] = [\n", keys.len());
-    for k in &keys {
+/// The raw key of one `MICROTUN_BOOT_PUBKEYS` file (PEM or DER SPKI).
+fn parse_public_key(path: &str, data: &[u8]) -> [u8; FN_DSA_512_PUBLIC_KEY_LEN] {
+    let der = if data.starts_with(b"-----BEGIN") {
+        let pem = pem::parse(data).unwrap_or_else(|e| panic!("{path}: invalid PEM: {e}"));
+        if pem.tag() != "PUBLIC KEY" {
+            panic!(
+                "{path}: expected a PUBLIC KEY, found {}; export it with `microtun-signer public-key`",
+                pem.tag()
+            );
+        }
+        pem.contents().to_vec()
+    } else {
+        data.to_vec()
+    };
+    fn_dsa_512_raw_key(&der).unwrap_or_else(|| {
+        panic!(
+            "{path}: not a microtun-signer {FIRMWARE_KEY_ALGORITHM} public key ({} bytes)",
+            der.len()
+        )
+    })
+}
+
+fn public_keys_source(keys: &[[u8; FN_DSA_512_PUBLIC_KEY_LEN]]) -> String {
+    let mut out = format!(
+        "pub const PUBLIC_KEYS: [[u8; {FN_DSA_512_PUBLIC_KEY_LEN}]; {}] = [\n",
+        keys.len()
+    );
+    for k in keys {
         out += &format!("    {k:?},\n");
     }
     out += "];\n";
-    write_out("keys.rs", out);
+    out
 }
 
 /// The `.pub.pem` file of the local key the bootloader trusts by default
@@ -166,7 +200,7 @@ fn local_public_key_file() -> String {
     if !output.status.success() {
         panic!(
             "`{program} --url {url} local path --key-id {key_id}` failed ({}):\n{}\n\
-             For a new key, run `microtun-signer local init --key-id {key_id} --algorithm p256`, or set MICROTUN_BOOT_PUBKEYS.",
+             For a new key, run `microtun-signer local init --key-id {key_id} --algorithm {FIRMWARE_KEY_ALGORITHM}`, or set MICROTUN_BOOT_PUBKEYS.",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim_end()
         );

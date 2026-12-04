@@ -1,5 +1,5 @@
-//! MCUboot signing with upstream `imgtool` and microtun-signer local keys,
-//! plus envelope mutations.
+//! MCUboot signing with upstream `imgtool` (unsigned) and microtun-signer
+//! local `fn-dsa-512-exp` keys, plus envelope mutations.
 //!
 //! Arguments follow `microtun_boot_build::tools::mcuboot`, which the boards' Rust signing tools use;
 //! the slot geometry comes from the board's [`Signing`]. Set `IMGTOOL` to
@@ -20,15 +20,15 @@ use crate::Signing;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
-    /// The local development key `microtun-boot-local-p256`, trusted by the test
-    /// builds (see [`trusted_public_key`]).
+    /// The local development key `microtun-boot-local-fn-dsa-512`, trusted by
+    /// the test builds (see [`trusted_public_key`]).
     Dev,
-    /// A freshly generated P-256 key the bootloader does not trust.
+    /// A freshly generated `fn-dsa-512-exp` key the bootloader does not trust.
     Untrusted,
 }
 
 /// A throwaway key in a per-process local store.
-const UNTRUSTED_KEY_ID: &str = "microtun-boot-hil-untrusted-p256";
+const UNTRUSTED_KEY_ID: &str = "microtun-boot-hil-untrusted-fn-dsa-512";
 
 impl Key {
     /// The microtun-signer key this fixture key signs with. The development
@@ -124,7 +124,7 @@ fn untrusted_signer() -> crate::Result<Signer> {
                 "--key-id",
                 UNTRUSTED_KEY_ID,
                 "--algorithm",
-                "p256",
+                microtun_boot_build::FIRMWARE_KEY_ALGORITHM,
             ])
             .status()
             .map_err(|e| format!("cannot run microtun-signer local init: {e}"))?;
@@ -203,7 +203,7 @@ pub fn sign(signing: &Signing, payload: &[u8], opts: &SignOptions) -> crate::Res
         vid,
         cid,
     } = *signing;
-    // Reuse ordinary signed fixtures: randomized ECDSA signatures would
+    // Reuse ordinary signed fixtures: randomized FN-DSA signatures would
     // otherwise force an identical image's last sector to be reprogrammed.
     // Extra arguments can refer to files; leave those calls uncached. The
     // Geometry and the default epoch are part of the key so cached images
@@ -294,12 +294,13 @@ pub fn unprotected_tlvs(image: &[u8]) -> Vec<(u16, usize, usize)> {
     out
 }
 
-/// Flip a bit inside the ECDSA signature's `r` integer (DER stays valid).
+/// Flip a bit of the FN-DSA signature's salt (the encoding stays valid, but
+/// the signature then commits to another point).
 pub fn corrupt_signature(mut image: Vec<u8>) -> Vec<u8> {
     let (_, at, _) = *unprotected_tlvs(&image)
         .iter()
-        .find(|(k, _, _)| *k == 0x22)
-        .expect("ECDSA_SIG TLV");
+        .find(|(k, _, _)| *k == microtun_boot_build::tools::mcuboot::FN_DSA_512_EXP_SIG)
+        .expect("FN_DSA_512_EXP_SIG TLV");
     image[at + 6] ^= 0x01;
     image
 }

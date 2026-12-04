@@ -21,7 +21,7 @@ differ:
 | [rp2350-pico2-blinky](rp2350-pico2-blinky/README.md) | [RP2350 Pico 2 / Pico 2 W](../boards/rp2350-pico2/README.md) | on-board LED | `thumbv8m.main-none-eabihf` |
 
 By default every example's image is signed remotely with the microtun boot
-**development** key `microtun-boot-dev-p256-v1`, so it boots on the released
+**development** key `microtun-boot-dev-fn-dsa-512-v1`, so it boots on the released
 `dev` boot chain. You can instead [use your own local keys](#use-your-own-keys).
 
 ## Prerequisites
@@ -100,8 +100,8 @@ From the repository root, with these exports kept for every step:
 ```sh
 export MICROTUN_SIGNER_URL=local:
 export MICROTUN_SIGNER_GITHUB_LOGIN=false
-export MICROTUN_SIGNER_KEY_ID=microtun-boot-local-p256
-export MICROTUN_BOOT_KEY_ID=microtun-boot-local-p256
+export MICROTUN_SIGNER_KEY_ID=microtun-boot-local-fn-dsa-512
+export MICROTUN_BOOT_KEY_ID=microtun-boot-local-fn-dsa-512
 export <ROM-KEY-VAR>=<ROM-KEY-ID>   # from the table below
 unset MICROTUN_BOOT_PUBKEYS MICROTUN_SIGNER_EXPECTED_PUBLIC_KEY  # no pinned dev key, no key override
 ```

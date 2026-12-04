@@ -10,7 +10,7 @@ On RP2350, microtun boot is the only stage after the mask ROM:
 1. The ROM loads microtun boot from flash offset `0x0` into SRAM and, once secure
    boot is enrolled, checks its **secp256k1** signature against the key
    fingerprint in OTP `BOOTKEY0`.
-2. microtun boot verifies the application (MCUboot format, ECDSA **P-256**) in
+2. microtun boot verifies the application (MCUboot format, **FN-DSA-512**) in
    `image-0` or `image-1`, performs any pending upgrade and starts the
    application.
 
@@ -55,7 +55,7 @@ partition table is written; ROM A/B partitions are not used.
 rustup target add thumbv8m.main-none-eabihf
 python3 -m pip install imgtool
 cargo install --path microtun-boot-rp/tools --locked
-microtun-signer local init --key-id microtun-boot-local-p256 --algorithm p256
+microtun-signer local init --key-id microtun-boot-local-fn-dsa-512 --algorithm fn-dsa-512-exp
 microtun-signer local init --key-id microtun-boot-local-rp2350-rom-secp256k1 --algorithm secp256k1
 ```
 
@@ -143,14 +143,14 @@ must never ship. An application must:
 | `IMAGE_VERSION` | Application image version (default `0.0.0`) |
 | `SECURITY_COUNTER` | Anti-rollback epoch of the image (default `0`; see below) |
 | `MICROTUN_SIGNER_URL` | `local:` (default) or a signer service |
-| `MICROTUN_BOOT_KEY_ID`, `RP2350_SECURE_BOOT_KEY_ID` | Application (P-256) and ROM (secp256k1) key IDs |
+| `MICROTUN_BOOT_KEY_ID`, `RP2350_SECURE_BOOT_KEY_ID` | Application (FN-DSA-512) and ROM (secp256k1) key IDs |
 | `MICROTUN_BOOT_PUBKEYS` | Application public keys trusted by microtun boot (default: the local application signing key) |
 
 ## Secure boot
 
 Two independent keys protect the chain: the ROM checks microtun boot against the
-secp256k1 key in OTP, and microtun boot checks the application against the P-256
-keys compiled into it.
+secp256k1 key in OTP, and microtun boot checks the application against the
+FN-DSA-512 (`fn-dsa-512-exp`) keys compiled into it.
 
 On every boot microtun boot enrolls or verifies the OTP state, enables secure boot
 last, and then reboots. An enrolled board stays bound to its ROM key.

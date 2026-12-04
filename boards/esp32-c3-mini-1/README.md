@@ -34,7 +34,7 @@ The shared [setup](../README-ESP32.md#setup) steps, with this board's values:
 
 ```sh
 rustup target add riscv32imc-unknown-none-elf
-microtun-signer local init --key-id microtun-boot-local-esp32c3-sbv2-rsa3072 --algorithm rsa-pss
+microtun-signer local init --key-id microtun-boot-local-esp32c3-sbv2-rsa3072 --algorithm rsa-pss-3072
 ```
 
 ## Security counter

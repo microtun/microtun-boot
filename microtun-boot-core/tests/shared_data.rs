@@ -9,10 +9,12 @@ const VERSION: ImageVersion = ImageVersion {
 const MODE: UpgradeMode = UpgradeMode::DirectXip { revert: true };
 
 // Independent upstream-format golden fixture: packed LE header and TLVs,
-// one-byte mode/signature/recovery/slot, version, and u32 maximum size.
+// one-byte mode/signature/recovery/slot, version, and u32 maximum size. The
+// signature type 0x80 (fn-dsa-512-exp) is microtun boot specific.
 const STANDARD_PREFIX: [u8; 44] = [
-    0x16, 0x20, 44, 0, 0x00, 0x20, 1, 0, 5, 0x01, 0x20, 1, 0, 2, 0x02, 0x20, 1, 0, 0, 0x03, 0x20,
-    1, 0, 1, 0x04, 0x20, 8, 0, 1, 2, 3, 0, 4, 0, 0, 0, 0x05, 0x20, 4, 0, 0x00, 0x70, 0x1c, 0x00,
+    0x16, 0x20, 44, 0, 0x00, 0x20, 1, 0, 5, 0x01, 0x20, 1, 0, 0x80, 0x02, 0x20, 1, 0, 0, 0x03,
+    0x20, 1, 0, 1, 0x04, 0x20, 8, 0, 1, 2, 3, 0, 4, 0, 0, 0, 0x05, 0x20, 4, 0, 0x00, 0x70, 0x1c,
+    0x00,
 ];
 
 fn sample() -> SharedData<BOOT_INFO_SIZE> {
@@ -91,7 +93,7 @@ fn optional_max_size_and_recovery_do_not_prevent_parsing() {
     let mut data = SharedData::<BOOT_INFO_SIZE>::new().unwrap();
     for (minor, value) in [
         (BLINFO_MODE, &[1u8][..]),
-        (BLINFO_SIGNATURE_TYPE, &[2u8][..]),
+        (BLINFO_SIGNATURE_TYPE, &[SIGNATURE_FN_DSA_512_EXP][..]),
         (BLINFO_RUNNING_SLOT, &[0u8][..]),
     ] {
         data.add(TLV_MAJOR_BLINFO, minor, value).unwrap();

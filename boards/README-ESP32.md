@@ -17,7 +17,7 @@ or 64 KiB (C6) — too small for microtun boot — so microtun boot runs as a
    RSA-3072) at the second-stage offset of the board's flash layout.
 2. The second stage verifies microtun boot at `0x20000`, signed with the
    **same** RSA-3072 key.
-3. microtun boot verifies the application (MCUboot format, ECDSA P-256) in
+3. microtun boot verifies the application (MCUboot format, FN-DSA-512) in
    `image-0` or `image-1` and starts it.
 
 > **Flashing the boot chain is irreversible.** On first boot the second stage
@@ -59,8 +59,8 @@ the same for all boards:
 rustup target add <target>                       # from the board README
 python3 -m pip install imgtool
 cargo install --path microtun-boot-esp/tools --locked
-microtun-signer local init --key-id microtun-boot-local-p256 --algorithm p256
-microtun-signer local init --key-id <esp32cX-sbv2-rsa3072> --algorithm rsa-pss   # from the board README
+microtun-signer local init --key-id microtun-boot-local-fn-dsa-512 --algorithm fn-dsa-512-exp
+microtun-signer local init --key-id <esp32cX-sbv2-rsa3072> --algorithm rsa-pss-3072   # from the board README
 ```
 
 **Back up the local key store** (`microtun-signer local path`) before
@@ -136,7 +136,7 @@ ship. An application must:
 | `IMAGE_VERSION` | Application image version (default `0.0.0`) |
 | `SECURITY_COUNTER` | Anti-rollback epoch of the image (default `0`; see the board's [security counter](#security-counter)) |
 | `MICROTUN_SIGNER_URL` | `local:` (default) or a signer service |
-| `MICROTUN_BOOT_KEY_ID`, `ESP_SBV2_KEY_ID` | Application (P-256) and boot-chain (RSA-3072) key IDs |
+| `MICROTUN_BOOT_KEY_ID`, `ESP_SBV2_KEY_ID` | Application (FN-DSA-512) and boot-chain (RSA-3072) key IDs |
 | `MICROTUN_BOOT_PUBKEYS` | Application public keys trusted by microtun boot (default: the local application signing key) |
 
 **Boot-chain build:**

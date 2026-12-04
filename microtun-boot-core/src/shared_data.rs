@@ -25,7 +25,9 @@ pub const BLINFO_MAX_APPLICATION_SIZE: u16 = 5;
 pub const BLINFO_MAX_APPLICATION_SIZE_IMAGE_0: u16 = BLINFO_MAX_APPLICATION_SIZE;
 /// Optional nonvolatile security counter for image 0, as in MCUboot.
 pub const BLINFO_SECURITY_COUNTER_IMAGE_0: u16 = 0x10;
-pub const SIGNATURE_ECDSA_P256: u8 = 2;
+/// `BLINFO_SIGNATURE_TYPE` for microtun boot's `fn-dsa-512-exp` verifier.
+/// microtun boot specific: upstream defines only 0 (none) to 3 (Ed25519).
+pub const SIGNATURE_FN_DSA_512_EXP: u8 = 0x80;
 pub const RECOVERY_NONE: u8 = 0;
 const HEADER_SIZE: usize = 4;
 
@@ -87,8 +89,8 @@ impl<const N: usize> SharedData<N> {
     }
 }
 
-/// Build the boot-info entries for this port's single image and ECDSA P-256
-/// verifier, with optional nonvolatile hardware rollback floor.
+/// Build the boot-info entries for this port's single image and
+/// `fn-dsa-512-exp` verifier, with optional nonvolatile hardware rollback floor.
 /// The platform publishes this buffer in reserved RAM after validating/selecting
 /// the image, preserving it through application loading.
 pub fn boot_save_shared_data<const N: usize>(
@@ -115,7 +117,7 @@ pub fn boot_save_shared_data<const N: usize>(
     data.add(
         TLV_MAJOR_BLINFO,
         BLINFO_SIGNATURE_TYPE,
-        &[SIGNATURE_ECDSA_P256],
+        &[SIGNATURE_FN_DSA_512_EXP],
     )?;
     data.add(TLV_MAJOR_BLINFO, BLINFO_RECOVERY, &[RECOVERY_NONE])?;
     data.add(TLV_MAJOR_BLINFO, BLINFO_RUNNING_SLOT, &[slot])?;
@@ -271,10 +273,11 @@ impl BootInfo {
         Self::from_handoff(&bytes)
     }
 
-    /// This application's image verifier accepts ECDSA P-256 only. Recovery
-    /// describes the bootloader's capabilities, not the image verifier.
+    /// This application's image verifier accepts `fn-dsa-512-exp` only.
+    /// Recovery describes the bootloader's capabilities, not the image
+    /// verifier.
     pub fn is_supported(&self) -> bool {
-        self.signature_type == SIGNATURE_ECDSA_P256
+        self.signature_type == SIGNATURE_FN_DSA_512_EXP
     }
 
     pub fn active_slot(&self) -> Slot {

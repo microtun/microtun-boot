@@ -9,3 +9,6 @@ publish = false
 
 [dependencies]
 microtun-boot-chip-esp32c6 = { workspace = true }
+
+[lints]
+workspace = true

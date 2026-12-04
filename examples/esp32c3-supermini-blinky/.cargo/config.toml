@@ -21,7 +21,7 @@ ESP_BOOTLOADER_ESP_IDF_CONFIG_PARTITION_TABLE_OFFSET = "65536"
 # exactly this key. The public key is not pinned: signatures are checked
 # against whatever key the service returns for KEY_ID.
 MICROTUN_SIGNER_URL = "https://signer.microtun.dev"
-MICROTUN_SIGNER_KEY_ID = "microtun-boot-dev-p256-v1"
+MICROTUN_SIGNER_KEY_ID = "microtun-boot-dev-fn-dsa-512-v1"
 # Authenticate interactively with GitHub's device flow (the session is cached).
 # Must be "true", not "1": the microtun-signer CLI inherits this variable and
 # its clap parser only accepts true/false. In CI, set it to "false" and use

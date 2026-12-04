@@ -63,7 +63,7 @@ keep a separate `dev`-profile board for HIL. The harness unit tests need no hard
 - `imgtool`, `microtun-signer` and the board's development keys
   (`microtun-signer local init`, see
   [SIGNING.md](../../SIGNING.md#development-keys-default)). Tests always
-  sign with the local `microtun-boot-local-p256` key and pin the bootloaders'
+  sign with the local `microtun-boot-local-fn-dsa-512` key and pin the bootloaders'
   trusted keys to it, ignoring `MICROTUN_BOOT_KEY_ID` and `MICROTUN_BOOT_PUBKEYS`
   from your environment.
 - The board's Rust target and tools, as listed in its README.
