@@ -19,14 +19,11 @@ env:
   # Signing key IDs and their corresponding SHA-256 pins for microtun boot releases
   # Pinned trust anchors: lowercase hex SHA-256 of each key's DER
   # SubjectPublicKeyInfo, i.e.
-  #   sed '/^-----/d' key.pub.pem | base64 -d | sha256sum
-  # (OpenSSL cannot parse the FN-DSA firmware keys.)
-  # The FN-DSA firmware pins are all-zero placeholders, which the release
-  # rejects, until microtun-boot-{dev,release}-fn-dsa-512-v1 are provisioned.
+  #   microtun-signer fingerprint --pem key.pub.pem
   MICROTUN_BOOT_DEV_KEY_ID: microtun-boot-dev-fn-dsa-512-v1
-  MICROTUN_BOOT_DEV_KEY_SHA256: "0000000000000000000000000000000000000000000000000000000000000000"
+  MICROTUN_BOOT_DEV_KEY_SHA256: "6d6481b41537c9ade8924d4033d6c756bcbfecace88a08391b7b0eee584f96f4"
   MICROTUN_BOOT_RELEASE_KEY_ID: microtun-boot-release-fn-dsa-512-v1
-  MICROTUN_BOOT_RELEASE_KEY_SHA256: "0000000000000000000000000000000000000000000000000000000000000000"
+  MICROTUN_BOOT_RELEASE_KEY_SHA256: "25162784e7451b3853690dc084932867603a698ad16b198a1b83cf9d363f193e"
   MICROTUN_BOOT_DEV_ESP32C3_SBV2_KEY_ID: microtun-boot-dev-esp32c3-sbv2-rsa3072-v1
   MICROTUN_BOOT_DEV_ESP32C3_SBV2_KEY_SHA256: "55c316f9d366827c23334bc98233a1186bc0c3fca8d29c7a96ea652c6fa36432"
   MICROTUN_BOOT_RELEASE_ESP32C3_SBV2_KEY_ID: microtun-boot-release-esp32c3-sbv2-rsa3072-v1
@@ -135,6 +132,10 @@ jobs:
             --pattern microtun-signer-linux-amd64 --dir "$RUNNER_TEMP"
           chmod +x "$RUNNER_TEMP/microtun-signer-linux-amd64"
           "$RUNNER_TEMP/microtun-signer-linux-amd64" --version
+          if ! "$RUNNER_TEMP/microtun-signer-linux-amd64" fingerprint --help > /dev/null; then
+            echo "::error::Release signing requires microtun-signer 0.16 or later with the fingerprint subcommand"
+            exit 1
+          fi
           echo "MICROTUN_SIGNER=$RUNNER_TEMP/microtun-signer-linux-amd64" >> "$GITHUB_ENV"
 
       # Only the two FN-DSA firmware verification keys are embedded in the
@@ -162,16 +163,17 @@ jobs:
             fi
             out="pubkeys/$profile.pub.pem"
             "$MICROTUN_SIGNER" public-key --url "$MICROTUN_SIGNER_URL" --key-id "$id" > "$out"
-            der="pubkeys/$profile.pub.der"
-            sed '/^-----/d' "$out" | base64 -d > "$der"
-            actual="$(sha256sum < "$der" | cut -d' ' -f1)"
+            actual="$("$MICROTUN_SIGNER" fingerprint --pem "$out")"
             if [[ "$actual" != "$expected" ]]; then
               echo "::error::Signer key $id has fingerprint $actual, but $fp_var pins $expected"
               exit 1
             fi
             # microtun-signer's fn-dsa-512-exp SPKI: provisional OID
             # 1.3.9999.206.512, then the 897-byte key whose first byte is the
-            # degree (0x09). The bootloader build decodes the key itself.
+            # degree (0x09). Decode only for this algorithm check, not hashing.
+            # The bootloader build decodes the key itself.
+            der="pubkeys/$profile.pub.der"
+            sed '/^-----/d' "$out" | base64 -d > "$der"
             prefix="$(head -c 21 "$der" | od -An -tx1 | tr -d ' \n')"
             if [[ "$(wc -c < "$der")" -ne 917 \
                   || "$prefix" != "30820391300906072bce0f814e8400038203820009" ]]; then
@@ -181,7 +183,7 @@ jobs:
             rm "$der"
             echo "$key_var=$id matches pinned SHA-256 $expected"
           done
-          if cmp -s pubkeys/dev.pub.pem pubkeys/release.pub.pem; then
+          if [[ "$MICROTUN_BOOT_DEV_KEY_SHA256" == "$MICROTUN_BOOT_RELEASE_KEY_SHA256" ]]; then
             echo "::error::dev and release firmware keys must be different"
             exit 1
           fi
@@ -396,6 +398,10 @@ jobs:
             --pattern microtun-signer-linux-amd64 --dir "$RUNNER_TEMP"
           chmod +x "$RUNNER_TEMP/microtun-signer-linux-amd64"
           "$RUNNER_TEMP/microtun-signer-linux-amd64" --version
+          if ! "$RUNNER_TEMP/microtun-signer-linux-amd64" fingerprint --help > /dev/null; then
+            echo "::error::Release signing requires microtun-signer 0.16 or later with the fingerprint subcommand"
+            exit 1
+          fi
           echo "MICROTUN_SIGNER=$RUNNER_TEMP/microtun-signer-linux-amd64" >> "$GITHUB_ENV"
 
       # Fetch each ROM public key once, check it against its pinned fingerprint,
@@ -426,7 +432,12 @@ jobs:
               fi
               out="$dir/$board-$profile.pub.pem"
               "$MICROTUN_SIGNER" public-key --url "$MICROTUN_SIGNER_URL" --key-id "$id" > "$out"
-              actual="$(openssl pkey -pubin -in "$out" -outform DER | sha256sum | cut -d' ' -f1)"
+              # fingerprint also accepts certificates; the signing tools need a public-key PEM.
+              if [[ "$(head -n 1 "$out" | tr -d '\r')" != "-----BEGIN PUBLIC KEY-----" ]]; then
+                echo "::error::Signer key $id must be a PUBLIC KEY PEM"
+                exit 1
+              fi
+              actual="$("$MICROTUN_SIGNER" fingerprint --pem "$out")"
               if [[ "$actual" != "$expected" ]]; then
                 echo "::error::Signer key $id has fingerprint $actual, but $fp_var pins $expected"
                 exit 1

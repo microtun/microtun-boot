@@ -6,7 +6,7 @@ The tools never read a private key themselves. They ask microtun-signer for the 
 
 ## Development keys (default)
 
-Install microtun-signer 0.15 or later on `PATH`. Create the keys you need directly with its CLI, once per machine:
+Install microtun-signer 0.16 or later on `PATH`. Create the keys you need directly with its CLI, once per machine:
 
 ```sh
 # All boards: MCUboot application signing (QEMU needs only this key).
@@ -72,10 +72,10 @@ The tools compare the returned SubjectPublicKeyInfo with this file before signin
 Fetching the file from the same service you are trying to verify only helps if you check it once against a value you trust. Obtain each key's fingerprint out of band (from the signer operator, or from the key-creation record) and compare it with the downloaded file:
 
 ```sh
-sed '/^-----/d' firmware-fn-dsa-512.pub.pem | base64 -d | sha256sum
+microtun-signer fingerprint --pem firmware-fn-dsa-512.pub.pem
 ```
 
-This SHA-256 of the DER SubjectPublicKeyInfo is the same fingerprint the release workflow pins (see [GitHub Actions release workflow](#github-actions-release-workflow)). OpenSSL cannot parse FN-DSA keys (microtun-signer uses a provisional OID), so the PEM is decoded directly; for the RSA and secp256k1 ROM keys, `openssl pkey -pubin -in key.pub.pem -outform DER | sha256sum` gives the same value.
+The command prints the lowercase hex SHA-256 of the DER SubjectPublicKeyInfo, independent of PEM line endings. This is the same fingerprint the release workflow pins (see [GitHub Actions release workflow](#github-actions-release-workflow)). It works offline with `--pem` for all signing key types, including experimental FN-DSA, RSA-PSS and secp256k1. Fingerprint the downloaded file itself, not a second fetch, so the file you trust is the one you checked.
 
 ## Signing example firmware in CI and releases
 
@@ -105,7 +105,7 @@ fingerprint and point `MICROTUN_SIGNER_EXPECTED_PUBLIC_KEY` at it:
 ```sh
 microtun-signer public-key --url https://signer.microtun.dev \
   --key-id microtun-boot-dev-fn-dsa-512-v1 > microtun-boot-dev-fn-dsa-512-v1.pub.pem
-sed '/^-----/d' microtun-boot-dev-fn-dsa-512-v1.pub.pem | base64 -d | sha256sum
+microtun-signer fingerprint --pem microtun-boot-dev-fn-dsa-512-v1.pub.pem
 export MICROTUN_SIGNER_EXPECTED_PUBLIC_KEY="$PWD/microtun-boot-dev-fn-dsa-512-v1.pub.pem"
 ```
 
@@ -179,7 +179,7 @@ and the [RP2350 README](boards/rp2350-pico2/README.md#flash-a-signed-release-bin
 Verification uses the public key embedded in the file; check the
 release key identity separately against the actual board provisioning.
 
-The release pipeline publishes **bootloader images**, not signed example application firmware. The workflow defines all eight microtun-signer key IDs directly in its top-level `env` block (no GitHub repository variables are required):
+The release pipeline publishes **bootloader images**, not signed example application firmware. The workflow defines all ten microtun-signer key IDs directly in its top-level `env` block (no GitHub repository variables are required):
 
 | Purpose | Development ID | Release ID |
 | --- | --- | --- |
@@ -189,7 +189,7 @@ The release pipeline publishes **bootloader images**, not signed example applica
 | ESP32-C6 Secure Boot V2 | `microtun-boot-dev-esp32c6-sbv2-rsa3072-v1` | `microtun-boot-release-esp32c6-sbv2-rsa3072-v1` |
 | RP2350 ROM | `microtun-boot-dev-rp2350-rom-k1-v1` | `microtun-boot-release-rp2350-rom-k1-v1` |
 
-Each key ID has a pinned fingerprint in the same `env` block: the lowercase hex SHA-256 of the key's DER SubjectPublicKeyInfo. The variable name is the key ID variable with `_KEY_ID` replaced by `_KEY_SHA256`:
+Each key ID has a pinned fingerprint in the same `env` block: the lowercase hex SHA-256 of the key's DER SubjectPublicKeyInfo, as printed by `microtun-signer fingerprint`. Both key-fetching jobs use `fingerprint --pem` on the exact downloaded file before trusting or passing it on. The variable name is the key ID variable with `_KEY_ID` replaced by `_KEY_SHA256`:
 
 | Purpose | Development fingerprint | Release fingerprint |
 | --- | --- | --- |
@@ -207,12 +207,11 @@ The workflow never trusts a public key just because microtun-signer returned it:
 All-zero fingerprints are treated as unset placeholders and rejected, so a release cannot run until real values are filled in. To compute a fingerprint, run the following and confirm the result with the signer operator through a separate channel before committing it:
 
 ```sh
-microtun-signer public-key --url https://signer.microtun.dev --key-id <key-id> \
-  | sed '/^-----/d' | base64 -d | sha256sum
+microtun-signer fingerprint --url https://signer.microtun.dev --key-id "$KEY_ID"
 ```
 
-This works for every key type; `openssl pkey` would reject the FN-DSA firmware keys.
+Set `KEY_ID` to the immutable signing key ID you want to check. This works for every signer key type, including FN-DSA. A remote fingerprint by itself does not establish trust; verify it out of band. For a key file you already downloaded, use `microtun-signer fingerprint --pem key.pub.pem` instead.
 
 The FN-DSA firmware pins (`microtun-boot-{dev,release}-fn-dsa-512-v1`) are all-zero placeholders until those keys are provisioned.
 
-Before tagging a release, provision all eight IDs in microtun-signer with the required key types, commit their eight fingerprints to the workflow, and configure the `firmware-signing` GitHub environment. Increment a key ID's `vN` suffix when rotating that key, not for each software release. Update its `_KEY_SHA256` pin in the same commit.
+Before tagging a release, provision all ten IDs in microtun-signer with the required key types, commit their ten fingerprints to the workflow, and configure the `firmware-signing` GitHub environment. Increment a key ID's `vN` suffix when rotating that key, not for each software release. Update its `_KEY_SHA256` pin in the same commit.

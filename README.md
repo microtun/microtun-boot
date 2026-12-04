@@ -37,7 +37,7 @@ affiliated with MCUboot. Read [SECURITY.md](SECURITY.md) and
 ## Requirements
 
 You need Rust **1.95+**, `imgtool` and the
-[microtun-signer](https://github.com/microtun/microtun-signer) CLI (0.15+) on
+[microtun-signer](https://github.com/microtun/microtun-signer) CLI (0.16+) on
 your `PATH`. Each board README lists its Rust target and any extra tools.
 
 ```sh
