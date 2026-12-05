@@ -1641,7 +1641,7 @@ dependencies = [
 
 [[package]]
 name = "esp32-c3-mini-1-firmware"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "embassy-executor",
  "embassy-time",
@@ -1659,7 +1659,7 @@ dependencies = [
 
 [[package]]
 name = "esp32-c3-mini-1-microtun-boot"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "esp-bootloader-esp-idf",
  "esp-hal",
@@ -1673,7 +1673,7 @@ dependencies = [
 
 [[package]]
 name = "esp32-c5-mini-1-firmware"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "embassy-executor",
  "embassy-time",
@@ -1691,7 +1691,7 @@ dependencies = [
 
 [[package]]
 name = "esp32-c5-mini-1-microtun-boot"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "esp-bootloader-esp-idf",
  "esp-hal",
@@ -1705,7 +1705,7 @@ dependencies = [
 
 [[package]]
 name = "esp32-c6-mini-1-firmware"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "embassy-executor",
  "embassy-time",
@@ -1723,7 +1723,7 @@ dependencies = [
 
 [[package]]
 name = "esp32-c6-mini-1-microtun-boot"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "esp-bootloader-esp-idf",
  "esp-hal",
@@ -1755,7 +1755,7 @@ dependencies = [
 
 [[package]]
 name = "esp32c3-supermini-blinky"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "embassy-executor",
  "embassy-time",
@@ -1780,7 +1780,7 @@ dependencies = [
 
 [[package]]
 name = "esp32c5-mini-blinky"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "embassy-executor",
  "embassy-time",
@@ -1805,7 +1805,7 @@ dependencies = [
 
 [[package]]
 name = "esp32c6-supermini-blinky"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "embassy-executor",
  "embassy-time",
@@ -2653,7 +2653,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "microtun-boot-build"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2671,27 +2671,27 @@ dependencies = [
 
 [[package]]
 name = "microtun-boot-chip-esp32c3"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "microtun-boot-chip-esp32c5"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "microtun-boot-chip-esp32c6"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "microtun-boot-chip-qemu"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "microtun-boot-chip-rp235x"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "microtun-boot-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "defmt",
  "defmt-or-log",
@@ -2707,7 +2707,7 @@ dependencies = [
 
 [[package]]
 name = "microtun-boot-esp"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "elf",
  "embassy-embedded-hal",
@@ -2727,7 +2727,7 @@ dependencies = [
 
 [[package]]
 name = "microtun-boot-hil"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "embedded-storage",
  "esp-idf-part",
@@ -2755,28 +2755,28 @@ dependencies = [
 
 [[package]]
 name = "microtun-boot-layout-esp32-c3-mini-1"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "microtun-boot-chip-esp32c3",
 ]
 
 [[package]]
 name = "microtun-boot-layout-esp32-c5-mini-1"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "microtun-boot-chip-esp32c5",
 ]
 
 [[package]]
 name = "microtun-boot-layout-esp32-c6-mini-1"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "microtun-boot-chip-esp32c6",
 ]
 
 [[package]]
 name = "microtun-boot-layout-qemu"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "microtun-boot-chip-qemu",
  "microtun-boot-core",
@@ -2784,7 +2784,7 @@ dependencies = [
 
 [[package]]
 name = "microtun-boot-layout-rp2350-pico2"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "microtun-boot-chip-rp235x",
  "microtun-boot-core",
@@ -2793,7 +2793,7 @@ dependencies = [
 
 [[package]]
 name = "microtun-boot-qemu"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "cortex-m",
  "embedded-storage",
@@ -2806,7 +2806,7 @@ dependencies = [
 
 [[package]]
 name = "microtun-boot-rp"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "cortex-m",
  "embassy-rp",
@@ -2820,14 +2820,14 @@ dependencies = [
 
 [[package]]
 name = "microtun-boot-test-hooks"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "microtun-boot-core",
 ]
 
 [[package]]
 name = "microtun-boot-tools-esp"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2847,7 +2847,7 @@ dependencies = [
 
 [[package]]
 name = "microtun-boot-tools-qemu"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2858,7 +2858,7 @@ dependencies = [
 
 [[package]]
 name = "microtun-boot-tools-rp"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3425,7 +3425,7 @@ dependencies = [
 
 [[package]]
 name = "qemu-firmware"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -3445,7 +3445,7 @@ dependencies = [
 
 [[package]]
 name = "qemu-microtun-boot"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -3680,7 +3680,7 @@ dependencies = [
 
 [[package]]
 name = "rp2350-pico2-blinky"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -3700,7 +3700,7 @@ dependencies = [
 
 [[package]]
 name = "rp2350-pico2-firmware"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -3718,7 +3718,7 @@ dependencies = [
 
 [[package]]
 name = "rp2350-pico2-microtun-boot"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
