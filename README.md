@@ -17,7 +17,7 @@ upgrade, and never boots an image that fails verification.
 - **Upgrade strategies:** swap-using-scratch (test/permanent, revert,
   power-fail resume), overwrite-only, direct-XIP with or without revert.
 - **Policy:** downgrade prevention, minimum version, hardware security counter
-  (anti-rollback; temporarily disabled on ESP32-C5), imgtool `--vid`/`--cid`.
+  (anti-rollback), imgtool `--vid`/`--cid`.
 - **Boards:** ESP32-C3, ESP32-C5, ESP32-C6, RP2350 Pico 2 / Pico 2 W and
   QEMU (tests only); see the [board index](boards/README.md).
 

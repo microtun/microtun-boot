@@ -65,13 +65,12 @@ microtun boot fully defends against attackers who can only supply image bytes; i
 The following are explicitly not provided by microtun boot and must be covered elsewhere if the product needs them.
 
 - **Confidentiality.** Images are not encrypted; encrypted and compressed images are rejected. Flash contents, including application secrets, are readable by anyone with flash access.
-- **Key management.** Generation, storage, rotation and revocation of P-256, ESP Secure Boot V2 RSA-3072 and RP2350 secp256k1 keys.
+- **Key management.** Generation, storage, rotation and revocation of keys.
 - **Transport security.** Authentication, encryption and rate limiting of the channel that delivers updates. The upload session API has no authentication of its own.
 - **Runtime protection of the application.** Once the handoff completes, the application runs with full privilege; microtun boot offers no isolation, measurement or attestation after that point.
 - **Physical flash-bus attacks.** Interposers and flash emulators (attacker A4).
 - **Side channels.** Power and EM analysis of signature verification. Verification uses only public keys, so no secret is at stake in microtun boot itself.
-- **Signature schemes other than FN-DSA-512 / SHA-256** (`fn-dsa-512-exp`), including MCUboot's ECDSA P-256, RSA and Ed25519, `--pure` signatures, multi-image dependencies and RAM-load mode.
-- **Quantum attacks on the boot chain's ROM stages.** Only the application signature is post-quantum. The ESP32 ROM (RSA-3072) and RP2350 ROM (secp256k1) signatures, and therefore the bootloader that holds the FN-DSA key ring, are not.
+-  **Quantum attacks on the boot chain's ROM stages.** Only the application signature is post-quantum.
 
 ## Fault-injection hardening
 
@@ -116,6 +115,7 @@ The hardware security counter is the only rollback control that survives an atta
 | L9 | RP2350 | Enrollment trusts whatever key signed the running microtun boot (trust on first use) and runs unconditionally; without `production` the default OTP policy keeps SWD and spare ROM key slots open; the host-tool acknowledgement is bypassed by flashing directly | A fresh board can be irreversibly locked to a locally generated development ROM key or to an unintended key | Build with `--features production` and provision only in a controlled environment using an approved ROM signing key |
 | L10 | RP2350 | BOOTSEL/PICOBOOT stays enabled; OTP page locks last only until reset; OTP pages other than 1, 2 and 32 are unprotected | A3 retains flash access; other OTP data is writable by A2 | Burn permanent page locks and disable BOOTSEL as a manufacturing step |
 | L11 | All boards | Application signatures use microtun-signer's experimental `fn-dsa-512-exp` profile: the `fn-dsa` 0.4 crate's reading of the unpublished FIPS 206 draft, with a provisional key OID and a vendor-range TLV. The implementation has not been independently audited | A flaw in the draft scheme or its implementation would let A6-equivalent forgeries through | Use only where a pre-standard, unaudited signature scheme is acceptable |
+| L12 | RP2350 | The ROM verifies microtun boot with classical secp256k1 ECDSA, fixed in silicon. A [December 2026 NSA advisory](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/) reports discoveries affecting some public-key signature systems without naming them; secp256k1 may be affected | A forged ROM signature lets A2 or A3 install their own bootloader and key ring, bypassing O1; equivalent to A6 | None in silicon. Narrow access per L10; for post-quantum assurance, choose a part whose ROM verifies a post-quantum signature |
 
 ## Integrator responsibilities
 
