@@ -242,9 +242,62 @@ pub fn flash_app(image: &[u8], address: u32, monitor: bool) -> Result<()> {
     finish(session, console, monitor)
 }
 
+/// The application-owned `storage` region as an absolute XIP range. It must
+/// be whole sectors after the scratch area (so after the bootloader and both
+/// slots) and end inside flash. Validate before connecting to a device.
+fn storage_range() -> Result<(u64, u64)> {
+    ensure!(
+        chip::STORAGE_SIZE > 0
+            && chip::STORAGE_OFFSET.is_multiple_of(chip::ERASE_SIZE)
+            && chip::STORAGE_SIZE.is_multiple_of(chip::ERASE_SIZE),
+        "RP2350 storage must be whole sectors"
+    );
+    ensure!(
+        chip::STORAGE_OFFSET >= chip::SCRATCH_OFFSET + chip::SCRATCH_SIZE,
+        "RP2350 storage overlaps the bootloader, slots or scratch"
+    );
+    let end = chip::STORAGE_OFFSET
+        .checked_add(chip::STORAGE_SIZE)
+        .filter(|&end| end <= chip::FLASH_SIZE)
+        .context("RP2350 storage exceeds flash")?;
+    Ok((
+        u64::from(chip::XIP_BASE + chip::STORAGE_OFFSET),
+        u64::from(chip::XIP_BASE + end),
+    ))
+}
+
+/// The `storage` region's flash offset and size, for reporting.
+pub fn storage_region() -> (u32, u32) {
+    (chip::STORAGE_OFFSET, chip::STORAGE_SIZE)
+}
+
+/// Erase every sector of the application-owned `storage` region over SWD,
+/// then reset. The bootloader, slots and scratch are left untouched.
+pub fn erase_storage() -> Result<()> {
+    let (start, end) = storage_range()?;
+    let (mut session, console) = connect(false)?;
+    let mut reporter = ProbeProgress::new("Preparing storage erase");
+    let mut callback = FlashProgress::new(|event| reporter.event(event));
+    flashing::erase(&mut session, &mut callback, start, end, false)?;
+    drop(callback);
+    reporter.finish();
+    finish(session, console, false)
+}
+
 #[cfg(test)]
 mod flash_tests {
     use super::*;
+
+    #[test]
+    fn storage_range_is_the_final_sectors_after_scratch() {
+        let (start, end) = storage_range().unwrap();
+        let scratch_end = u64::from(chip::XIP_BASE + chip::SCRATCH_OFFSET + chip::SCRATCH_SIZE);
+        let secondary_end = u64::from(chip::XIP_BASE + chip::SECONDARY_OFFSET + chip::SLOT_SIZE);
+        assert!(start >= scratch_end && start >= secondary_end);
+        assert_eq!(end - start, u64::from(chip::STORAGE_SIZE));
+        assert!(end <= u64::from(chip::XIP_BASE + chip::FLASH_SIZE));
+        assert_eq!(start % u64::from(chip::ERASE_SIZE), 0);
+    }
 
     #[test]
     fn only_the_two_application_slots_are_valid_erase_ranges() {

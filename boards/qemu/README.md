@@ -52,6 +52,10 @@ reflashes; delete it to reset the counter. Do not flash while the emulator is
 running. No `MICROTUN_BOOT_OTP_BURN` acknowledgement is needed, since nothing is
 burned.
 
+`microtun-boot-tools-qemu erase-storage` erases the application-owned
+`storage` partition of the virtual flash image and leaves the bootloader,
+slots, scratch and `efuses.bin` alone. It refuses to create a missing image.
+
 The same variables as the hardware tools apply (`IMAGE_VERSION`,
 `SECURITY_COUNTER`, `NO_FLASH`, `MICROTUN_SIGNER*`), plus
 `MICROTUN_BOOT_QEMU_FLASH` to use another virtual board.

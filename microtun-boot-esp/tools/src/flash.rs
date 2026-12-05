@@ -182,7 +182,7 @@ fn connect_rom(
     board: &Board,
     explicit_port: Option<&str>,
     reset_after: bool,
-) -> Result<(Flasher, String)> {
+) -> Result<(Flasher, String, UsbPortInfo)> {
     let ports = serialport::available_ports().context("enumerating serial ports")?;
     // The HIL worker passes its own selected port; a separate ESPPORT must
     // never silently redirect a physical test to another attached board.
@@ -252,7 +252,7 @@ fn connect_rom(
         match result {
             Ok(mut flasher) => {
                 check_physical_flash(board, detect_flash(&mut flasher))?;
-                return Ok((flasher, path));
+                return Ok((flasher, path, usb));
             }
             Err(err) => {
                 eprintln!("  ROM connection attempt {attempt}/5: {err:#}");
@@ -416,9 +416,16 @@ fn write_segments(flasher: &mut Flasher, flash_size: u32, regions: &[(u32, &[u8]
     Ok(())
 }
 
+/// How long to wait for the console to appear after the post-flash reset.
+const FIRST_OPEN_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long the monitor waits for the USB-Serial/JTAG console to come back
+/// after it disconnects (a chip reset re-enumerates it).
+const RECONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const RECONNECT_POLL: Duration = Duration::from_millis(200);
+
 /// No FLASH_END is sent: reset the ESP32 only after all ROM commands have
 /// succeeded, then release the USB port before opening the optional monitor.
-fn finish(flasher: Flasher, port: &str, monitor: bool) -> Result<()> {
+fn finish(flasher: Flasher, port: &str, usb: &UsbPortInfo, monitor: bool) -> Result<()> {
     let mut connection = flasher.into_connection();
     connection
         .reset()
@@ -427,13 +434,10 @@ fn finish(flasher: Flasher, port: &str, monitor: bool) -> Result<()> {
     if !monitor {
         return Ok(());
     }
-    let deadline = Instant::now() + Duration::from_secs(8);
-    let mut serial = loop {
-        match serialport::new(port, BAUD)
-            .timeout(Duration::from_millis(500))
-            .open()
-        {
-            Ok(port) => break port,
+    let deadline = Instant::now() + FIRST_OPEN_TIMEOUT;
+    let serial = loop {
+        match open_console(port) {
+            Ok(serial) => break serial,
             Err(e) if Instant::now() < deadline => {
                 eprintln!("Waiting for USB console {port}: {e}");
                 sleep(Duration::from_millis(400));
@@ -441,21 +445,145 @@ fn finish(flasher: Flasher, port: &str, monitor: bool) -> Result<()> {
             Err(e) => return Err(e).with_context(|| format!("reopening USB console {port}")),
         }
     };
-    serial.set_timeout(Duration::from_millis(500))?;
-    let mut output = std::io::stdout().lock();
     eprintln!("ESP32 serial monitor (Ctrl+C to exit)");
+    run_monitor(
+        (port.to_owned(), serial),
+        &mut std::io::stdout().lock(),
+        &mut std::io::stderr(),
+        RECONNECT_TIMEOUT,
+        |current, deadline| {
+            reconnect(
+                current,
+                usb,
+                deadline,
+                serialport::available_ports,
+                open_console,
+            )
+        },
+    )
+}
+
+fn open_console(path: &str) -> serialport::Result<Box<dyn serialport::SerialPort>> {
+    serialport::new(path, BAUD)
+        .timeout(Duration::from_millis(500))
+        .open()
+}
+
+/// Copy console bytes to `output` until Ctrl+C, with status lines on `log`.
+///
+/// A read error other than a timeout is a disconnect: drop the port so the
+/// device can re-enumerate, then ask `reconnect` for a new one before the
+/// deadline. The deadline is set by the first disconnect and cleared only
+/// once the new port works (it delivers data or idles without error), so a
+/// port that reappears and fails again straight away does not extend the
+/// wait.
+fn run_monitor<P: Read>(
+    (mut path, mut serial): (String, P),
+    output: &mut impl Write,
+    log: &mut impl Write,
+    reconnect_timeout: Duration,
+    mut reconnect: impl FnMut(&str, Instant) -> Result<(String, P)>,
+) -> Result<()> {
     let mut buf = [0u8; 1024];
+    let mut deadline: Option<Instant> = None;
     loop {
-        match serial.read(&mut buf) {
+        let alive = match serial.read(&mut buf) {
             Ok(0) => continue,
             Ok(n) => {
                 output.write_all(&buf[..n])?;
                 output.flush()?;
+                true
             }
-            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => continue,
-            Err(e) => return Err(e).context("USB console disconnected; reopen ESPPORT to monitor"),
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => true,
+            Err(e) => {
+                drop(serial); // Release the port so the device can come back.
+                if deadline.is_none() {
+                    writeln!(
+                        log,
+                        "\nUSB console {path} disconnected ({e}); reconnecting for up to {}s",
+                        reconnect_timeout.as_secs_f32()
+                    )?;
+                }
+                let until = *deadline.get_or_insert_with(|| Instant::now() + reconnect_timeout);
+                (path, serial) = reconnect(&path, until)?;
+                false
+            }
+        };
+        if alive && deadline.take().is_some() {
+            writeln!(log, "USB console reconnected on {path}")?;
         }
     }
+}
+
+/// Poll until the console is back or `deadline` passes. Prefer the original
+/// path (a stable `ESPPORT` symlink or the same node); if it does not
+/// reappear, follow the same USB device to its new name.
+fn reconnect<P, E: std::fmt::Display>(
+    original: &str,
+    usb: &UsbPortInfo,
+    deadline: Instant,
+    mut list: impl FnMut() -> serialport::Result<Vec<SerialPortInfo>>,
+    mut open: impl FnMut(&str) -> std::result::Result<P, E>,
+) -> Result<(String, P)> {
+    let mut last_error = String::from("port did not reappear");
+    loop {
+        // Let the old device node go away before looking for the new one.
+        sleep(RECONNECT_POLL.min(deadline.saturating_duration_since(Instant::now())));
+        let path = match list() {
+            Ok(ports) => find_reconnected(original, usb, &ports),
+            // Without an enumeration, the original path is the best guess.
+            Err(_) => Some(original.to_owned()),
+        };
+        if let Some(path) = path {
+            match open(&path) {
+                Ok(port) => return Ok((path, port)),
+                Err(e) => last_error = format!("{path}: {e}"),
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(anyhow!(
+                "USB console {original} did not come back ({last_error}); reopen ESPPORT to monitor"
+            ));
+        }
+    }
+}
+
+/// The port to reopen after a disconnect: the original path if it is listed
+/// again, otherwise the one port with the same USB VID, PID and serial number.
+/// Without a serial number the device cannot be told apart from other
+/// boards, so only the original path is accepted. On macOS a device appears
+/// as both `/dev/cu.*` and `/dev/tty.*`; keep the kind the user chose.
+fn find_reconnected(
+    original: &str,
+    usb: &UsbPortInfo,
+    available: &[SerialPortInfo],
+) -> Option<String> {
+    if available
+        .iter()
+        .any(|info| same_path(original, &info.port_name))
+    {
+        return Some(original.to_owned());
+    }
+    let serial = usb.serial_number.as_deref()?;
+    let kind = device_kind(original);
+    let mut matches = available.iter().filter(|info| {
+        device_kind(&info.port_name) == kind
+            && matches!(&info.port_type, SerialPortType::UsbPort(other)
+                if other.vid == usb.vid
+                    && other.pid == usb.pid
+                    && other.serial_number.as_deref() == Some(serial))
+    });
+    let one = matches.next()?;
+    matches.next().is_none().then(|| one.port_name.clone())
+}
+
+/// `cu` or `tty` for macOS `/dev/cu.*` and `/dev/tty.*`; empty elsewhere.
+fn device_kind(path: &str) -> &str {
+    let name = Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(path);
+    name.split_once('.').map_or("", |(kind, _)| kind)
 }
 
 /// Write one HIL fixture region using the same ROM commands as the board
@@ -477,7 +605,7 @@ pub fn write_rom_region_no_reset(
         board.chip.rom_bootloader_offset,
     );
     check_write(board.flash_size, address, bytes)?;
-    let (mut flasher, _) = connect_rom(board, Some(port), false)?;
+    let (mut flasher, _, _) = connect_rom(board, Some(port), false)?;
     write_segments(&mut flasher, board.flash_size, &[(address, bytes)])?;
     // Drop the downloader without resetting; the HIL parent owns the next
     // reset and its serial reader. The connection used NoReset on connect.
@@ -505,17 +633,18 @@ pub fn write_flash(board: &Board, regions: &[(u32, &Path)], monitor: bool) -> Re
         .iter()
         .map(|(address, bytes)| (*address, bytes.as_slice()))
         .collect();
-    let (mut flasher, port) = connect_rom(board, None, true)?;
+    let (mut flasher, port, usb) = connect_rom(board, None, true)?;
     write_segments(&mut flasher, board.flash_size, &segments)?;
-    finish(flasher, &port, monitor)
+    finish(flasher, &port, &usb, monitor)
 }
 
-/// Erase every sector in a region using ROM FLASH_BEGIN alone.
+/// Erase every sector in a region using ROM FLASH_BEGIN alone, then reset.
+/// `erase-storage` uses it for the application-owned `storage` partition.
 pub fn erase_region(board: &Board, address: u32, size: u32) -> Result<()> {
     check_range(board.flash_size, address, size)?;
-    let (mut flasher, port) = connect_rom(board, None, true)?;
+    let (mut flasher, port, usb) = connect_rom(board, None, true)?;
     rom_erase(&mut flasher, board.flash_size, address, size)?;
-    finish(flasher, &port, false)
+    finish(flasher, &port, &usb, false)
 }
 
 /// Erase the entire MCUboot slot, then write its signed image without an
@@ -533,10 +662,10 @@ pub fn replace_region(
         signed.len() <= slot_size as usize,
         "signed image exceeds application slot"
     );
-    let (mut flasher, port) = connect_rom(board, None, true)?;
+    let (mut flasher, port, usb) = connect_rom(board, None, true)?;
     rom_erase(&mut flasher, board.flash_size, address, slot_size)?;
     write_segments(&mut flasher, board.flash_size, &[(address, signed)])?;
-    finish(flasher, &port, monitor)
+    finish(flasher, &port, &usb, monitor)
 }
 
 #[cfg(test)]
@@ -780,5 +909,240 @@ mod tests {
                 0,
             ]
         );
+    }
+
+    fn esp_usb(serial: Option<&str>) -> UsbPortInfo {
+        UsbPortInfo {
+            vid: 0x303a,
+            pid: 0x1001,
+            serial_number: serial.map(str::to_owned),
+            manufacturer: None,
+            product: None,
+            interface: None,
+        }
+    }
+
+    fn listed(name: &str, usb: UsbPortInfo) -> SerialPortInfo {
+        SerialPortInfo {
+            port_name: name.to_owned(),
+            port_type: SerialPortType::UsbPort(usb),
+        }
+    }
+
+    #[test]
+    fn reconnect_prefers_the_original_path() {
+        let usb = esp_usb(Some("AA:BB"));
+        let ports = [
+            listed("/dev/ttyACM1", usb.clone()),
+            listed("/dev/ttyACM0", usb.clone()),
+        ];
+        assert_eq!(
+            find_reconnected("/dev/ttyACM0", &usb, &ports).as_deref(),
+            Some("/dev/ttyACM0")
+        );
+    }
+
+    #[test]
+    fn reconnect_follows_the_same_device_to_a_new_name() {
+        let usb = esp_usb(Some("AA:BB"));
+        let ports = [
+            listed("/dev/ttyACM2", esp_usb(Some("CC:DD"))), // another board
+            listed("/dev/ttyACM1", usb.clone()),
+        ];
+        assert_eq!(
+            find_reconnected("/dev/ttyACM0", &usb, &ports).as_deref(),
+            Some("/dev/ttyACM1")
+        );
+        // Only the other board is present: never switch to it.
+        assert_eq!(find_reconnected("/dev/ttyACM0", &usb, &ports[..1]), None);
+    }
+
+    #[test]
+    fn reconnect_without_serial_number_or_with_duplicates_never_guesses() {
+        let anonymous = esp_usb(None);
+        let ports = [listed("/dev/ttyACM1", anonymous.clone())];
+        assert_eq!(find_reconnected("/dev/ttyACM0", &anonymous, &ports), None);
+
+        let usb = esp_usb(Some("AA:BB"));
+        let ports = [
+            listed("/dev/ttyACM1", usb.clone()),
+            listed("/dev/ttyACM2", usb.clone()),
+        ];
+        assert_eq!(find_reconnected("/dev/ttyACM0", &usb, &ports), None);
+    }
+
+    #[test]
+    fn reconnect_keeps_the_macos_device_kind() {
+        let usb = esp_usb(Some("AA:BB"));
+        let ports = [
+            listed("/dev/tty.usbmodem1102", usb.clone()),
+            listed("/dev/cu.usbmodem1102", usb.clone()),
+        ];
+        assert_eq!(
+            find_reconnected("/dev/cu.usbmodem1101", &usb, &ports).as_deref(),
+            Some("/dev/cu.usbmodem1102")
+        );
+        assert_eq!(device_kind("/dev/ttyACM0"), "");
+        assert_eq!(device_kind("COM3"), "");
+    }
+
+    #[test]
+    fn reconnect_polls_until_the_port_reappears() {
+        let usb = esp_usb(Some("AA:BB"));
+        let mut polls = 0;
+        let (path, port) = reconnect(
+            "/dev/ttyACM0",
+            &usb,
+            Instant::now() + Duration::from_secs(5),
+            || {
+                polls += 1;
+                Ok(if polls < 3 {
+                    vec![]
+                } else {
+                    vec![listed("/dev/ttyACM1", usb.clone())]
+                })
+            },
+            |path: &str| Ok::<_, String>(format!("opened {path}")),
+        )
+        .unwrap();
+        assert_eq!(polls, 3);
+        assert_eq!(path, "/dev/ttyACM1");
+        assert_eq!(port, "opened /dev/ttyACM1");
+    }
+
+    #[test]
+    fn reconnect_gives_up_at_the_deadline() {
+        let usb = esp_usb(Some("AA:BB"));
+        let started = Instant::now();
+        let error = reconnect(
+            "/dev/ttyACM0",
+            &usb,
+            started + Duration::from_millis(500),
+            || Ok(vec![listed("/dev/ttyACM0", usb.clone())]),
+            |_: &str| Err::<(), _>("Device or resource busy"),
+        )
+        .unwrap_err();
+        assert!(started.elapsed() >= Duration::from_millis(500));
+        assert!(started.elapsed() < Duration::from_secs(3));
+        let message = format!("{error:#}");
+        assert!(message.contains("did not come back"), "{message}");
+        assert!(message.contains("resource busy"), "{message}");
+    }
+
+    /// Scripted console reads; an exhausted script reports a disconnect.
+    struct Script(std::collections::VecDeque<std::io::Result<&'static [u8]>>);
+
+    impl Read for Script {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.pop_front() {
+                Some(Ok(bytes)) => {
+                    buf[..bytes.len()].copy_from_slice(bytes);
+                    Ok(bytes.len())
+                }
+                Some(Err(e)) => Err(e),
+                None => Err(std::io::ErrorKind::BrokenPipe.into()),
+            }
+        }
+    }
+
+    fn script(reads: Vec<std::io::Result<&'static [u8]>>) -> Script {
+        Script(reads.into())
+    }
+
+    fn timed_out() -> std::io::Result<&'static [u8]> {
+        Err(std::io::ErrorKind::TimedOut.into())
+    }
+
+    #[test]
+    fn monitor_reconnects_after_a_reset_and_keeps_logging() {
+        let mut ports = vec![(
+            "/dev/ttyACM1".to_owned(),
+            script(vec![Ok(b"after reset\n")]),
+        )]
+        .into_iter();
+        let mut from = Vec::new();
+        let (mut output, mut log) = (Vec::new(), Vec::new());
+        let error = run_monitor(
+            (
+                "/dev/ttyACM0".to_owned(),
+                script(vec![Ok(b"boot\n"), timed_out()]),
+            ),
+            &mut output,
+            &mut log,
+            Duration::from_secs(10),
+            |current, _| {
+                from.push(current.to_owned());
+                ports.next().context("gone for good")
+            },
+        )
+        .unwrap_err();
+        assert_eq!(output, b"boot\nafter reset\n");
+        // The second outage starts from the port's new name.
+        assert_eq!(from, ["/dev/ttyACM0", "/dev/ttyACM1"]);
+        let log = String::from_utf8(log).unwrap();
+        assert!(log.contains("/dev/ttyACM0 disconnected"), "{log}");
+        assert!(log.contains("reconnected on /dev/ttyACM1"), "{log}");
+        assert!(format!("{error:#}").contains("gone for good"));
+    }
+
+    #[test]
+    fn monitor_deadline_spans_a_whole_outage() {
+        // The port comes back twice but fails straight away each time: one
+        // disconnect message, one deadline, no "reconnected" claim.
+        let mut deadlines = Vec::new();
+        let mut log = Vec::new();
+        let mut attempts = 0;
+        run_monitor(
+            ("/dev/ttyACM0".to_owned(), script(vec![])),
+            &mut Vec::new(),
+            &mut log,
+            Duration::from_secs(10),
+            |_, deadline| {
+                deadlines.push(deadline);
+                attempts += 1;
+                ensure!(attempts < 3, "gave up");
+                Ok(("/dev/ttyACM0".to_owned(), script(vec![])))
+            },
+        )
+        .unwrap_err();
+        assert_eq!(deadlines.len(), 3);
+        assert!(deadlines.iter().all(|&d| d == deadlines[0]));
+        let log = String::from_utf8(log).unwrap();
+        assert_eq!(log.matches("disconnected").count(), 1, "{log}");
+        assert!(!log.contains("reconnected"), "{log}");
+    }
+
+    /// A real pseudo-terminal: closing the master hangs up the console end the
+    /// way a USB re-enumeration does, and the monitor must try to reconnect.
+    #[cfg(unix)]
+    #[test]
+    fn monitor_treats_a_real_hangup_as_a_disconnect() {
+        use serialport::SerialPort;
+        let (mut master, mut console) = serialport::TTYPort::pair().unwrap();
+        console.set_timeout(Duration::from_millis(200)).unwrap();
+        master.write_all(b"before reset\n").unwrap();
+        master.flush().unwrap();
+        sleep(Duration::from_millis(50));
+        let hang_up = std::thread::spawn(move || {
+            sleep(Duration::from_millis(300));
+            drop(master);
+        });
+        let mut reconnects = 0;
+        let mut output = Vec::new();
+        let error = run_monitor(
+            ("/dev/pts/x".to_owned(), console),
+            &mut output,
+            &mut Vec::new(),
+            Duration::from_secs(1),
+            |_, _| {
+                reconnects += 1;
+                anyhow::bail!("stop the test")
+            },
+        )
+        .unwrap_err();
+        hang_up.join().unwrap();
+        assert_eq!(reconnects, 1);
+        assert!(String::from_utf8_lossy(&output).contains("before reset"));
+        assert!(format!("{error:#}").contains("stop the test"));
     }
 }

@@ -46,13 +46,17 @@ where
                     best = Some((i, h.version));
                 }
             }
+            // `version` is only logged.
+            #[cfg_attr(not(any(feature = "log", feature = "defmt")), expect(unused_variables))]
             let Some((i, version)) = best else {
-                error!("no bootable image found");
+                #[cfg(any(feature = "log", feature = "defmt"))]
+                defmt_or_log::error!("no bootable image found");
                 return Err(Error::NoBootableImage);
             };
             tried[i] = true;
             let slot = slots[i];
-            info!("candidate: {:?} slot, version {}", slot, version);
+            #[cfg(any(feature = "log", feature = "defmt"))]
+            defmt_or_log::info!("candidate: {:?} slot, version {}", slot, version);
 
             // `boot_rom_address_check`: an image built for a fixed address
             // is skipped (not erased) in any other slot.
@@ -60,16 +64,20 @@ where
                 && h.flags & crate::image::flags::ROM_FIXED != 0
                 && h.load_addr != addrs[i]
             {
-                warn!(
+                #[cfg(any(feature = "log", feature = "defmt"))]
+                defmt_or_log::warn!(
                     "{:?} slot at {:#x} holds an image built for {:#x}; skipping",
-                    slot, addrs[i], h.load_addr
+                    slot,
+                    addrs[i],
+                    h.load_addr
                 );
                 continue;
             }
 
             let state = self.state(slot)?;
             if revert && !state.xip_eligible() {
-                warn!(
+                #[cfg(any(feature = "log", feature = "defmt"))]
+                defmt_or_log::warn!(
                     "{:?} slot image was not confirmed (or is not pending)",
                     slot
                 );
@@ -86,21 +94,24 @@ where
                     if self.config.direct_xip_fail_closed {
                         return Err(error);
                     }
-                    warn!("failed to set copy_done in {:?} slot", slot);
+                    #[cfg(any(feature = "log", feature = "defmt"))]
+                    defmt_or_log::warn!("failed to set copy_done in {:?} slot", slot);
                 } else if self.config.direct_xip_fail_closed
                     && self.state(slot)?.copy_done != Flag::Set
                 {
                     // Flash drivers can acknowledge writes they did not persist.
                     // Never execute an unconfirmed trial without observing the
                     // consumed marker on flash.
-                    error!("copy_done did not persist in {:?} slot", slot);
+                    #[cfg(any(feature = "log", feature = "defmt"))]
+                    defmt_or_log::error!("copy_done did not persist in {:?} slot", slot);
                     return Err(Error::TrialMarkerNotPersisted);
                 }
             }
 
             match self.validate_for_boot(slot, slot, validator) {
                 Ok(image) => {
-                    info!(
+                    #[cfg(any(feature = "log", feature = "defmt"))]
+                    defmt_or_log::info!(
                         "booting {:?} slot, version {}",
                         slot,
                         image.header().version
@@ -111,8 +122,10 @@ where
                         performed: SwapType::None,
                     });
                 }
+                #[cfg_attr(not(any(feature = "log", feature = "defmt")), expect(unused_variables))]
                 Err(Error::Image(e)) => {
-                    error!("image in {:?} slot is not valid: {:?}", slot, e);
+                    #[cfg(any(feature = "log", feature = "defmt"))]
+                    defmt_or_log::error!("image in {:?} slot is not valid: {:?}", slot, e);
                     self.scramble_slot(slot)?;
                 }
                 Err(e) => return Err(e),

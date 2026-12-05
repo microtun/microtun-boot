@@ -315,7 +315,10 @@ impl<F: NorFlash> FirmwareUpdater<F> {
     pub(crate) fn ensure_update_slot_free(&mut self) -> Result<(), Error<F::Error>> {
         let active = self.active_state()?;
         if self.mode.fallback_in_use(active) {
-            warn!("update slot holds the fallback of an unconfirmed trial; confirm first");
+            #[cfg(any(feature = "log", feature = "defmt"))]
+            defmt_or_log::warn!(
+                "update slot holds the fallback of an unconfirmed trial; confirm first"
+            );
             return Err(Error::UpdateSlotInUse);
         }
         Ok(())
@@ -366,7 +369,8 @@ impl<F: NorFlash> FirmwareUpdater<F> {
                 MagicState::Bad => Err(Error::BadTrailer),
                 MagicState::Good if state.image_ok != Flag::Unset => Ok(()),
                 MagicState::Good => {
-                    info!("confirming running image");
+                    #[cfg(any(feature = "log", feature = "defmt"))]
+                    defmt_or_log::info!("confirming running image");
                     t.write_image_ok(flash)
                 }
             },
@@ -384,7 +388,8 @@ impl<F: NorFlash> FirmwareUpdater<F> {
                         SwapType::Test
                     };
                     t.write_swap_info(flash, swap_type, 0)?;
-                    info!("upgrade scheduled ({:?})", swap_type);
+                    #[cfg(any(feature = "log", feature = "defmt"))]
+                    defmt_or_log::info!("upgrade scheduled ({:?})", swap_type);
                     Ok(())
                 }
             },

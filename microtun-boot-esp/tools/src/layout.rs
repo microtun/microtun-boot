@@ -135,6 +135,13 @@ impl EspLayout {
             .with_context(|| format!("missing partition {name}"))?;
         Ok((p.offset(), p.size()))
     }
+    /// The application-owned `storage` partition. [`EspLayout::parse`] has
+    /// already checked that it is `data,undefined`, erase-aligned, inside the
+    /// board's flash and clear of the partition table and every other
+    /// partition, so erasing it touches no boot chain or slot sectors.
+    pub fn storage(&self) -> Result<(u32, u32)> {
+        self.region("storage")
+    }
     pub fn binary(&self) -> Result<Vec<u8>> {
         Ok(self.table.to_bin()?)
     }
@@ -207,6 +214,28 @@ mod tests {
         let constants = layout.constants().unwrap();
         assert_eq!(constants["BOOTLOADER_SIZE"], 0xe000);
         assert_eq!(constants["FLASH_SIZE"], 0x0040_0000);
+    }
+
+    /// `erase-storage` erases only whole sectors after every other partition
+    /// the tools or the bootloader use.
+    #[test]
+    fn storage_is_an_erasable_region_clear_of_boot_chain_and_slots() {
+        for board in BOARDS {
+            let layout = default_layout(board).unwrap();
+            let (offset, size) = layout.storage().unwrap();
+            let erase = board.chip.erase_size;
+            assert!(size > 0 && offset.is_multiple_of(erase) && size.is_multiple_of(erase));
+            assert!(offset + size <= board.flash_size);
+            for name in ["microtun-boot", "image-0", "image-1", "image-scratch"] {
+                let (start, length) = layout.region(name).unwrap();
+                assert!(
+                    start + length <= offset || offset + size <= start,
+                    "{}: storage overlaps {name}",
+                    board.name
+                );
+            }
+            assert!(offset >= layout.offset + board.chip.partition_table_size);
+        }
     }
 
     /// A table that needs more flash than the board has is rejected.

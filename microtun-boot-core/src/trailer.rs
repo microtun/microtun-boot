@@ -258,17 +258,20 @@ impl Trailer {
     }
 
     pub fn write_magic<F: NorFlash>(&self, f: &mut F) -> Result<(), Error<F::Error>> {
-        debug!("writing magic at {:#x}", self.magic_off());
+        #[cfg(any(feature = "log", feature = "defmt"))]
+        defmt_or_log::debug!("writing magic at {:#x}", self.magic_off());
         flash::write_padded(f, self.magic_off(), &BOOT_MAGIC)
     }
 
     pub fn write_image_ok<F: NorFlash>(&self, f: &mut F) -> Result<(), Error<F::Error>> {
-        debug!("writing image_ok at {:#x}", self.image_ok_off());
+        #[cfg(any(feature = "log", feature = "defmt"))]
+        defmt_or_log::debug!("writing image_ok at {:#x}", self.image_ok_off());
         flash::write_padded(f, self.image_ok_off(), &[FLAG_SET])
     }
 
     pub fn write_copy_done<F: NorFlash>(&self, f: &mut F) -> Result<(), Error<F::Error>> {
-        debug!("writing copy_done at {:#x}", self.copy_done_off());
+        #[cfg(any(feature = "log", feature = "defmt"))]
+        defmt_or_log::debug!("writing copy_done at {:#x}", self.copy_done_off());
         flash::write_padded(f, self.copy_done_off(), &[FLAG_SET])
     }
 
@@ -279,7 +282,8 @@ impl Trailer {
         image_num: u8,
     ) -> Result<(), Error<F::Error>> {
         let info = (image_num << 4) | (swap_type as u8 & 0x0f);
-        debug!(
+        #[cfg(any(feature = "log", feature = "defmt"))]
+        defmt_or_log::debug!(
             "writing swap_info {:#x} at {:#x}",
             info,
             self.swap_info_off()
@@ -343,7 +347,8 @@ impl Trailer {
                 } else if found_idx.is_some() {
                     // A write after a gap: the status is inconsistent. MCUboot
                     // logs this and relies on primary slot validation.
-                    error!("detected inconsistent swap status");
+                    #[cfg(any(feature = "log", feature = "defmt"))]
+                    defmt_or_log::error!("detected inconsistent swap status");
                     break 'outer;
                 }
             }

@@ -623,7 +623,8 @@ impl<'k, F: NorFlash, C: CounterHandle, R: EntropyHandle> BootLoader<'k, F, C, R
     /// Erase a slot: trailer first (back to front) so an interrupted erase
     /// cannot leave a pending upgrade behind, then the image area.
     pub(crate) fn scramble_slot(&mut self, slot: Slot) -> Result<(), Error<F::Error>> {
-        warn!("erasing {:?} slot", slot);
+        #[cfg(any(feature = "log", feature = "defmt"))]
+        defmt_or_log::warn!("erasing {:?} slot", slot);
         let t = self.slot_trailer;
         let f = self.slot(slot);
         t.scramble(f)?;
@@ -654,7 +655,8 @@ impl<'k, F: NorFlash, C: CounterHandle, R: EntropyHandle> BootLoader<'k, F, C, R
                     && let Some(primary) = self.header(Slot::Primary)?
                     && img.header().version.semver_cmp(&primary.version).is_lt()
                 {
-                    error!(
+                    #[cfg(any(feature = "log", feature = "defmt"))]
+                    defmt_or_log::error!(
                         "rejecting downgrade {} -> {}",
                         primary.version,
                         img.header().version
@@ -680,8 +682,10 @@ impl<'k, F: NorFlash, C: CounterHandle, R: EntropyHandle> BootLoader<'k, F, C, R
                 self.scramble_trailer(Slot::Secondary)?;
                 Ok(None)
             }
+            #[cfg_attr(not(any(feature = "log", feature = "defmt")), expect(unused_variables))]
             Err(Error::Image(e)) => {
-                error!("image in the secondary slot is not valid: {:?}", e);
+                #[cfg(any(feature = "log", feature = "defmt"))]
+                defmt_or_log::error!("image in the secondary slot is not valid: {:?}", e);
                 self.scramble_slot(Slot::Secondary)?;
                 Ok(None)
             }
@@ -716,7 +720,8 @@ impl<'k, F: NorFlash, C: CounterHandle, R: EntropyHandle> BootLoader<'k, F, C, R
             Err(e) => return Err(e),
         };
         if black_box(accepted) != 0 {
-            warn!("primary slot validation is inconsistent; not replacing it");
+            #[cfg(any(feature = "log", feature = "defmt"))]
+            defmt_or_log::warn!("primary slot validation is inconsistent; not replacing it");
             return Ok(false);
         }
         // A skipped branch above must not reach the overwrite. `black_box`
@@ -738,7 +743,8 @@ impl<'k, F: NorFlash, C: CounterHandle, R: EntropyHandle> BootLoader<'k, F, C, R
         }
         let image = self.check_upgrade_candidate(CandidateKind::Bootstrap, validator)?;
         if image.is_some() {
-            warn!("bootstrapping primary slot from secondary slot");
+            #[cfg(any(feature = "log", feature = "defmt"))]
+            defmt_or_log::warn!("bootstrapping primary slot from secondary slot");
         }
         Ok(image)
     }
@@ -751,7 +757,8 @@ impl<'k, F: NorFlash, C: CounterHandle, R: EntropyHandle> BootLoader<'k, F, C, R
     ) -> Result<BootDecision, Error<F::Error>> {
         match self.validate_for_boot(Slot::Primary, Slot::Primary, validator) {
             Ok(image) => {
-                info!(
+                #[cfg(any(feature = "log", feature = "defmt"))]
+                defmt_or_log::info!(
                     "booting primary slot: version {}, {} bytes",
                     image.header().version,
                     image.size()
@@ -762,8 +769,10 @@ impl<'k, F: NorFlash, C: CounterHandle, R: EntropyHandle> BootLoader<'k, F, C, R
                     performed,
                 })
             }
+            #[cfg_attr(not(any(feature = "log", feature = "defmt")), expect(unused_variables))]
             Err(Error::Image(e)) => {
-                error!("image in the primary slot is not valid: {:?}", e);
+                #[cfg(any(feature = "log", feature = "defmt"))]
+                defmt_or_log::error!("image in the primary slot is not valid: {:?}", e);
                 Err(Error::NoBootableImage)
             }
             Err(e) => Err(e),

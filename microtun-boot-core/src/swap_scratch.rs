@@ -119,9 +119,12 @@ where
         let mut performed = SwapType::None;
 
         if !bs.is_reset() {
-            info!(
+            #[cfg(any(feature = "log", feature = "defmt"))]
+            defmt_or_log::info!(
                 "resuming interrupted {:?} swap at step {} phase {:?}",
-                bs.swap_type, bs.idx, bs.phase
+                bs.swap_type,
+                bs.idx,
+                bs.phase
             );
             self.swap_image(&mut bs)?;
             self.finish_swap(bs.swap_type)?;
@@ -154,14 +157,18 @@ where
                 // Upstream uses REVERT so that image_ok is set afterwards.
                 swap_type = SwapType::Revert;
             }
-            info!("swap type: {:?}", swap_type);
+            #[cfg(any(feature = "log", feature = "defmt"))]
+            defmt_or_log::info!("swap type: {:?}", swap_type);
 
             match swap_type {
                 SwapType::Test | SwapType::Perm | SwapType::Revert => {
                     if primary_invalid {
                         // `boot_perform_update`: with bootstrapping enabled,
                         // an invalid primary is overwritten, not swapped.
-                        warn!("primary slot is not valid; copying secondary slot over it");
+                        #[cfg(any(feature = "log", feature = "defmt"))]
+                        defmt_or_log::warn!(
+                            "primary slot is not valid; copying secondary slot over it"
+                        );
                         let max = self.slot_trailer.max_image_size();
                         let size = self.slot_image_size(Slot::Secondary)?.unwrap_or(max);
                         self.overwrite_primary(size)?;
@@ -190,8 +197,10 @@ where
     ) -> Result<SwapType, Error<F::Error>> {
         let primary = self.state(Slot::Primary)?;
         let secondary = self.state(Slot::Secondary)?;
-        debug!("primary trailer: {:?}", primary);
-        debug!("secondary trailer: {:?}", secondary);
+        #[cfg(any(feature = "log", feature = "defmt"))]
+        defmt_or_log::debug!("primary trailer: {:?}", primary);
+        #[cfg(any(feature = "log", feature = "defmt"))]
+        defmt_or_log::debug!("secondary trailer: {:?}", secondary);
         let swap_type = crate::trailer::swap_type_from_states(&primary, &secondary);
         if swap_type.is_upgrade()
             && self
@@ -256,7 +265,8 @@ where
             StatusSource::Primary => (Area::Primary, primary),
             StatusSource::Scratch => (Area::Scratch, scratch_state),
         };
-        debug!("swap status source: {:?}", bs.source);
+        #[cfg(any(feature = "log", feature = "defmt"))]
+        defmt_or_log::debug!("swap status source: {:?}", bs.source);
 
         let (f, t) = self.area(area);
         if let Some((idx, state)) = t.read_status(f)? {
@@ -292,15 +302,20 @@ where
             let (f, t) = self.area(area);
             let size = t.read_swap_size(f)?;
             bs.swap_size = if size == 0 || size > max {
-                warn!("implausible swap size {:#x}; swapping whole slot", size);
+                #[cfg(any(feature = "log", feature = "defmt"))]
+                defmt_or_log::warn!("implausible swap size {:#x}; swapping whole slot", size);
                 max
             } else {
                 size
             };
         }
-        info!(
+        #[cfg(any(feature = "log", feature = "defmt"))]
+        defmt_or_log::info!(
             "swapping {:#x} bytes ({:?}, step {} phase {:?})",
-            bs.swap_size, bs.swap_type, bs.idx, bs.phase
+            bs.swap_size,
+            bs.swap_type,
+            bs.idx,
+            bs.phase
         );
         self.swap_run(bs)
     }
@@ -366,7 +381,8 @@ where
     ) -> Result<(), Error<F::Error>> {
         let off = first_sector * F::ERASE_SIZE as u32;
         let t = self.slot_trailer;
-        debug!("swap step {}: offset {:#x}, {:#x} bytes", bs.idx, off, sz);
+        #[cfg(any(feature = "log", feature = "defmt"))]
+        defmt_or_log::debug!("swap step {}: offset {:#x}, {:#x} bytes", bs.idx, off, sz);
 
         if bs.phase == SwapPhase::SaveSecondary {
             self.erase_scratch()?;

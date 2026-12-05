@@ -88,6 +88,10 @@ enum Command {
         #[command(flatten)]
         signer: SignerArgs,
     },
+    /// Erase the application-owned `storage` partition, then reset the board.
+    /// The boot chain and image slots are left untouched. With NO_FLASH=1,
+    /// only print the region that would be erased.
+    EraseStorage,
     /// Validate partitions; print constants or emit the binary table.
     Layout {
         #[arg(long)]
@@ -218,6 +222,10 @@ fn run(board: &'static Board, command: Command) -> Result<()> {
                 chain.flash(parent)
             }
         }
+        Command::EraseStorage => {
+            let region = layout::default_layout(board)?.storage()?;
+            erase_storage(board, region, tools::flag("NO_FLASH"))
+        }
         Command::Layout {
             partitions,
             table,
@@ -263,6 +271,19 @@ fn flash_or_save_app(
         return Ok(());
     }
     flash::replace_region(board, offset, size, signed, monitor)
+}
+
+/// Erase every sector of `storage` and reset, or with `NO_FLASH=1` only
+/// report the region, leaving the device untouched like the flash commands.
+fn erase_storage(board: &Board, (offset, size): (u32, u32), no_flash: bool) -> Result<()> {
+    if no_flash {
+        println!(
+            "NO_FLASH=1: would erase storage {offset:#x}..{:#x}; skipped",
+            offset + size
+        );
+        return Ok(());
+    }
+    flash::erase_region(board, offset, size)
 }
 
 #[cfg(test)]
@@ -343,6 +364,32 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn erase_storage_parses_for_every_board_and_takes_no_arguments() {
+        for board in board::BOARDS {
+            let args =
+                Cli::try_parse_from(["esp-tools", "--board", board.name, "erase-storage"]).unwrap();
+            assert!(matches!(args.command, Command::EraseStorage));
+        }
+        // No region can be named: only the layout's storage partition is erased.
+        assert!(
+            Cli::try_parse_from([
+                "esp-tools",
+                "--board",
+                "esp32-c3-mini-1",
+                "erase-storage",
+                "image-0"
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn no_flash_erase_storage_does_not_open_a_port() {
+        // No serial port or connected ESP32 is needed for this path.
+        erase_storage(&board::ESP32_C3_MINI_1, (0x3f_8000, 0x8000), true).unwrap();
     }
 
     #[test]

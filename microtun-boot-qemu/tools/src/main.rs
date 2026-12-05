@@ -64,6 +64,13 @@ enum Command {
         #[arg(long, env = "MICROTUN_BOOT_QEMU_FLASH")]
         flash: Option<PathBuf>,
     },
+    /// Erase the application-owned `storage` partition of the virtual NOR.
+    /// The bootloader, image slots and eFuses are left untouched. With
+    /// NO_FLASH=1, only print the region that would be erased.
+    EraseStorage {
+        #[arg(long, env = "MICROTUN_BOOT_QEMU_FLASH")]
+        flash: Option<PathBuf>,
+    },
     /// Boot the persistent virtual NOR with patched qemu-system-arm.
     Run {
         #[arg(long, env = "MICROTUN_BOOT_QEMU_FLASH")]
@@ -160,6 +167,9 @@ fn run(command: Command) -> Result<()> {
             tools::distinct_output(&backing, &[&path])?;
             flash_or_save_bootloader(&path, &image.payload, &backing, tools::flag("NO_FLASH"))
         }
+        Command::EraseStorage { flash: backing } => {
+            erase_storage(&flash_path(backing), tools::flag("NO_FLASH"))
+        }
         Command::Run { flash: backing } => run_qemu(&flash_path(backing)),
         Command::Layout { constant } => cli::print_constants(&constants(), constant.as_deref()),
     }
@@ -200,6 +210,21 @@ fn flash_or_save_bootloader(
     } else {
         flash::flash_bootloader(backing, image)
     }
+}
+
+/// Erase `storage` in the backing file, or with `NO_FLASH=1` only report the
+/// region, leaving the virtual NOR untouched like the flash commands.
+fn erase_storage(backing: &Path, no_flash: bool) -> Result<()> {
+    if no_flash {
+        println!(
+            "NO_FLASH=1: would erase storage {:#x}..{:#x} of {}; skipped",
+            board::STORAGE_OFFSET,
+            board::STORAGE_OFFSET + board::STORAGE_SIZE,
+            backing.display()
+        );
+        return Ok(());
+    }
+    flash::erase_storage(backing)
 }
 
 /// QEMU's -kernel mapping must contain exactly the bootloader currently in
@@ -287,6 +312,32 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn erase_storage_parses_with_optional_flash() {
+        assert!(matches!(
+            Cli::try_parse_from(["qemu-tools", "erase-storage"])
+                .unwrap()
+                .command,
+            Command::EraseStorage { .. }
+        ));
+        let Command::EraseStorage { flash } =
+            Cli::try_parse_from(["qemu-tools", "erase-storage", "--flash", "board.bin"])
+                .unwrap()
+                .command
+        else {
+            panic!("expected erase-storage");
+        };
+        assert_eq!(flash, Some(PathBuf::from("board.bin")));
+    }
+
+    #[test]
+    fn no_flash_erase_storage_leaves_the_nor_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let backing = dir.path().join("flash.bin");
+        erase_storage(&backing, true).unwrap();
+        assert!(!backing.exists());
     }
 
     #[test]

@@ -100,6 +100,19 @@ The tool verifies the signatures and the partition table (on the C5 also the
 flash size in both stages' headers) against the board first, and writes the
 image at the board's second-stage offset. With `NO_FLASH=1` it only verifies.
 
+## Erase application storage
+
+To reset the application's own data, erase the `storage` partition:
+
+```sh
+microtun-boot-tools-esp --board <board> erase-storage
+```
+
+The tool erases every sector of `storage` as given by the board's
+`layout/partitions.csv`, then resets the board. The boot chain, the image
+slots and scratch are not touched, so a pending upgrade is not affected.
+With `NO_FLASH=1` it only prints the region it would erase.
+
 ## Writing an application
 
 Start from a [blinky example](../examples/README.md), not

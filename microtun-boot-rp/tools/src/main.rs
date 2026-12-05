@@ -10,6 +10,7 @@ use microtun_boot_build::tools::{
 use microtun_boot_layout_rp2350_pico2 as layout;
 use microtun_boot_tools_rp::{
     DEV_KEY, algorithm, check_signed_app, constants, download, elf, flash_app, geometry, seal,
+    storage_region,
 };
 use std::{
     fs,
@@ -82,6 +83,10 @@ enum Command {
         #[command(flatten)]
         signer: SignerArgs,
     },
+    /// Erase the application-owned `storage` region over SWD, then reset.
+    /// The bootloader and image slots are left untouched. With NO_FLASH=1,
+    /// only print the region that would be erased.
+    EraseStorage,
     /// Build/package the fixture flash algorithm as probe-rs YAML.
     FlashAlgorithm {
         #[arg(long)]
@@ -205,6 +210,7 @@ fn run(command: Command) -> Result<()> {
             let sealed = seal::seal(&image, &signer, None)?;
             write_or_load(&path, &sealed, image.origin, no_flash, &[&path])
         }
+        Command::EraseStorage => erase_storage(tools::flag("NO_FLASH")),
         Command::FlashAlgorithm {
             elf: path,
             output,
@@ -228,6 +234,21 @@ fn flash_or_save_app(
     // Erase the selected slot, including its old MCUboot trailer, before
     // programming just these signed bytes through the same SWD session.
     flash_app(signed, address, monitor)
+}
+
+/// Erase `storage` and reset, or with `NO_FLASH=1` only report the region,
+/// leaving the device untouched like the flash commands.
+fn erase_storage(no_flash: bool) -> Result<()> {
+    if no_flash {
+        let (offset, size) = storage_region();
+        println!(
+            "NO_FLASH=1: would erase storage {:#x}..{:#x}; skipped",
+            layout::XIP_BASE + offset,
+            layout::XIP_BASE + offset + size
+        );
+        return Ok(());
+    }
+    microtun_boot_tools_rp::erase_storage()
 }
 
 fn flash_algorithm(elf: Option<PathBuf>, output: Option<PathBuf>, cargo: String) -> Result<()> {
@@ -353,6 +374,19 @@ mod tests {
             Cli::try_parse_from(["rp-tools", "flash-bootloader", "boot.elf", "--no-monitor"])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn erase_storage_parses_and_takes_no_arguments() {
+        let args = Cli::try_parse_from(["rp-tools", "erase-storage"]).unwrap();
+        assert!(matches!(args.command, Command::EraseStorage));
+        assert!(Cli::try_parse_from(["rp-tools", "erase-storage", "--slot", "primary"]).is_err());
+    }
+
+    #[test]
+    fn no_flash_erase_storage_does_not_open_a_probe() {
+        // No SWD probe or connected RP2350 is needed for this path.
+        erase_storage(true).unwrap();
     }
 
     #[test]

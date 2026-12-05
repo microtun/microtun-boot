@@ -104,6 +104,20 @@ The tool checks the signature and OTP profile first. With `NO_FLASH=1` it
 only verifies. It cannot check that the file's key matches the key already
 enrolled on the board.
 
+## Erase application storage
+
+To reset the application's own data, erase the `storage` region over SWD:
+
+```sh
+microtun-boot-tools-rp erase-storage
+```
+
+The tool erases every sector of `storage` (see [Flash layout](#flash-layout)),
+then resets the board. The bootloader, the image slots and scratch are not
+touched, so a pending upgrade is not affected. The probe is selected as for
+the flash commands (`PROBE_RS_PROBE`). With `NO_FLASH=1` it only prints the
+region it would erase.
+
 ## Writing an application
 
 Start from the [blinky example](../../examples/rp2350-pico2-blinky/README.md),

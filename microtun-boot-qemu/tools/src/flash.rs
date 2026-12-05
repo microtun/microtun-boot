@@ -98,31 +98,82 @@ fn open_flash(path: &Path) -> Result<File> {
         }
         Err(error) => return Err(error).with_context(|| format!("create {}", path.display())),
     };
+    check_size(&file, path)?;
+    file.seek(SeekFrom::Start(0))?;
+    Ok(file)
+}
+
+/// Open an existing, complete NOR image; never create one.
+fn open_existing_flash(path: &Path) -> Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .with_context(|| {
+            format!(
+                "open QEMU NOR {} (flash the bootloader first)",
+                path.display()
+            )
+        })?;
+    check_size(&file, path)?;
+    Ok(file)
+}
+
+fn check_size(file: &File, path: &Path) -> Result<()> {
     ensure!(
         file.metadata()?.is_file() && file.metadata()?.len() == board::FLASH_SIZE as u64,
         "QEMU NOR backing file {} must be exactly {} bytes",
         path.display(),
         board::FLASH_SIZE
     );
-    file.seek(SeekFrom::Start(0))?;
-    Ok(file)
+    Ok(())
 }
 
 /// Erase/program/verify only a sector-aligned partition, preserving all other
 /// NOR sectors. Bytes written/verified drive real percentage progress bars.
 fn write_region(path: &Path, offset: u32, size: u32, image: &[u8], name: &str) -> Result<()> {
+    check_region(offset, size)?;
+    ensure!(
+        !image.is_empty() && image.len() <= size as usize,
+        "invalid QEMU NOR partition or image"
+    );
+    update_region(&mut open_flash(path)?, offset, size, image, name)
+}
+
+/// Erase the application-owned `storage` partition of an existing NOR image
+/// and verify it reads back erased. The bootloader, slots, scratch and the
+/// eFuse file are left untouched; a missing image is an error, not created.
+pub fn erase_storage(path: &Path) -> Result<()> {
+    check_region(board::STORAGE_OFFSET, board::STORAGE_SIZE)?;
+    ensure!(
+        board::STORAGE_OFFSET >= board::SCRATCH_OFFSET + board::SCRATCH_SIZE,
+        "QEMU storage overlaps the bootloader, slots or scratch"
+    );
+    update_region(
+        &mut open_existing_flash(path)?,
+        board::STORAGE_OFFSET,
+        board::STORAGE_SIZE,
+        &[],
+        "storage",
+    )
+}
+
+fn check_region(offset: u32, size: u32) -> Result<()> {
     ensure!(
         size > 0
             && offset.is_multiple_of(board::ERASE_SIZE)
             && size.is_multiple_of(board::ERASE_SIZE)
             && offset
                 .checked_add(size)
-                .is_some_and(|end| end <= board::FLASH_SIZE)
-            && !image.is_empty()
-            && image.len() <= size as usize,
+                .is_some_and(|end| end <= board::FLASH_SIZE),
         "invalid QEMU NOR partition or image"
     );
-    let mut file = open_flash(path)?;
+    Ok(())
+}
+
+/// Erase a checked region, program `image` (possibly empty) at its start and
+/// verify the whole region.
+fn update_region(file: &mut File, offset: u32, size: u32, image: &[u8], name: &str) -> Result<()> {
     let block = [ERASED; CHUNK];
     file.seek(SeekFrom::Start(u64::from(offset)))?;
     let mut erase = Progress::new(format!("Erasing QEMU {name}"), Some(u64::from(size)));
@@ -135,14 +186,19 @@ fn write_region(path: &Path, offset: u32, size: u32, image: &[u8], name: &str) -
     }
     erase.finish();
 
-    file.seek(SeekFrom::Start(u64::from(offset)))?;
-    let mut program = Progress::new(format!("Programming QEMU {name}"), Some(image.len() as u64));
-    for chunk in image.chunks(CHUNK) {
-        file.write_all(chunk)?;
-        program.inc(chunk.len() as u64);
+    if !image.is_empty() {
+        file.seek(SeekFrom::Start(u64::from(offset)))?;
+        let mut program =
+            Progress::new(format!("Programming QEMU {name}"), Some(image.len() as u64));
+        for chunk in image.chunks(CHUNK) {
+            file.write_all(chunk)?;
+            program.inc(chunk.len() as u64);
+        }
+        file.sync_all()?;
+        program.finish();
+    } else {
+        file.sync_all()?;
     }
-    file.sync_all()?;
-    program.finish();
 
     // Verify both the programmed image and the remainder of the erased slot,
     // so a stale MCUboot trailer cannot survive a short application update.
@@ -247,6 +303,59 @@ mod tests {
         assert_eq!(&image[slot as usize + 3..slot as usize + 9], &[ERASED; 6]);
         assert_eq!(image[board::SECONDARY_OFFSET as usize], ERASED);
         assert_eq!(image[board::STORAGE_OFFSET as usize], ERASED);
+    }
+
+    #[test]
+    fn erase_storage_clears_only_storage() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flash.bin");
+        write_region(
+            &path,
+            0,
+            board::BOOTLOADER_SIZE,
+            b"bootloader",
+            "bootloader",
+        )
+        .unwrap();
+        write_region(
+            &path,
+            board::PRIMARY_OFFSET,
+            board::SLOT_SIZE,
+            b"image",
+            "app",
+        )
+        .unwrap();
+        write_region(
+            &path,
+            board::SCRATCH_OFFSET,
+            board::SCRATCH_SIZE,
+            b"scratch",
+            "scratch",
+        )
+        .unwrap();
+        let mut image = fs::read(&path).unwrap();
+        let storage =
+            board::STORAGE_OFFSET as usize..(board::STORAGE_OFFSET + board::STORAGE_SIZE) as usize;
+        image[storage.clone()].fill(0x5a);
+        fs::write(&path, &image).unwrap();
+
+        erase_storage(&path).unwrap();
+        let erased = fs::read(&path).unwrap();
+        assert!(erased[storage.clone()].iter().all(|&b| b == ERASED));
+        assert_eq!(&erased[..storage.start], &image[..storage.start]);
+        assert_eq!(&erased[storage.end..], &image[storage.end..]);
+        assert!(!dir.path().join("efuses.bin").exists());
+    }
+
+    #[test]
+    fn erase_storage_never_creates_or_resizes_nor() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flash.bin");
+        assert!(erase_storage(&path).is_err());
+        assert!(!path.exists());
+        fs::write(&path, b"short").unwrap();
+        assert!(erase_storage(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"short");
     }
 
     #[test]

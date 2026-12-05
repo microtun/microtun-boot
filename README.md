@@ -13,8 +13,7 @@ upgrade, and never boots an image that fails verification.
 - **Signatures:** FN-DSA-512 over SHA-256 only, using microtun-signer's
   experimental `fn-dsa-512-exp` profile (pre-standard FIPS 206 draft). Images
   are built by `imgtool` and signed by the board tools through
-  [microtun-signer](SIGNING.md); imgtool and stock MCUboot cannot sign or
-  verify them. Encrypted and compressed images are rejected.
+  [microtun-signer](SIGNING.md). Encrypted and compressed images are rejected.
 - **Upgrade strategies:** swap-using-scratch (test/permanent, revert,
   power-fail resume), overwrite-only, direct-XIP with or without revert.
 - **Policy:** downgrade prevention, minimum version, hardware security counter

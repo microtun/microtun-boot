@@ -55,7 +55,8 @@ where
         let es = F::ERASE_SIZE as u32;
         let len = align_up(size, es);
         let t = self.slot_trailer;
-        info!(
+        #[cfg(any(feature = "log", feature = "defmt"))]
+        defmt_or_log::info!(
             "overwriting primary slot with {:#x} bytes from secondary",
             size
         );
