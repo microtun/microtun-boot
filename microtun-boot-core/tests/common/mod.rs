@@ -223,7 +223,7 @@ impl rand_core::RngCore for TestRng {
 
 impl rand_core::CryptoRng for TestRng {}
 
-/// An `fn-dsa-512-exp` key pair generated deterministically from a seed.
+/// An `fn-dsa-512-prov` key pair generated deterministically from a seed.
 #[derive(Clone)]
 pub struct SigningKey {
     secret: Vec<u8>,

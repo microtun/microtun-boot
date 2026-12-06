@@ -1,5 +1,5 @@
 //! MCUboot signing with upstream `imgtool` (unsigned) and microtun-signer
-//! local `fn-dsa-512-exp` keys, plus envelope mutations.
+//! local `fn-dsa-512-prov` keys, plus envelope mutations.
 //!
 //! Arguments follow `microtun_boot_build::tools::mcuboot`, which the boards' Rust signing tools use;
 //! the slot geometry comes from the board's [`Signing`]. Set `IMGTOOL` to
@@ -23,7 +23,7 @@ pub enum Key {
     /// The local development key `microtun-boot-local-fn-dsa-512`, trusted by
     /// the test builds (see [`trusted_public_key`]).
     Dev,
-    /// A freshly generated `fn-dsa-512-exp` key the bootloader does not trust.
+    /// A freshly generated `fn-dsa-512-prov` key the bootloader does not trust.
     Untrusted,
 }
 

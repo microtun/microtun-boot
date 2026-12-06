@@ -1,8 +1,8 @@
 //! Image validation, following MCUboot's `bootutil_img_validate` TLV
 //! semantics for SHA-256 images, reading the image back from flash.
 //!
-//! The only signature algorithm is microtun-signer's experimental
-//! `fn-dsa-512-exp` profile: FN-DSA (draft FIPS 206) at degree 512 over the
+//! The only signature algorithm is microtun-signer's provisional
+//! `fn-dsa-512-prov` profile: FN-DSA (draft FIPS 206) at degree 512 over the
 //! image's SHA-256 digest. It is carried in the vendor-range
 //! [`tlv::FN_DSA_512_EXP_SIG`] TLV, which neither imgtool nor upstream MCUboot
 //! understands.
@@ -18,17 +18,17 @@ use crate::{
     image::{IMAGE_HEADER_SIZE, ImageHeader, ImageVersion, TlvIter, tlv},
 };
 
-/// Length of a raw `fn-dsa-512-exp` verifying key. Its first byte encodes the
+/// Length of a raw `fn-dsa-512-prov` verifying key. Its first byte encodes the
 /// degree (`0x09`).
 pub const FN_DSA_512_PUBLIC_KEY_LEN: usize = 897;
 
-/// Length of an `fn-dsa-512-exp` signature (fixed-size encoding).
+/// Length of an `fn-dsa-512-prov` signature (fixed-size encoding).
 pub const FN_DSA_512_SIGNATURE_LEN: usize = 666;
 
 /// microtun-signer's firmware signing context.
 pub const FN_DSA_CONTEXT: &[u8] = b"microtun-firmware-v1";
 
-/// DER `SubjectPublicKeyInfo` prefix of an `fn-dsa-512-exp` key, as
+/// DER `SubjectPublicKeyInfo` prefix of an `fn-dsa-512-prov` key, as
 /// microtun-signer exports it: the provisional, unregistered OID
 /// `1.3.9999.206.512` with absent parameters, then a BIT STRING holding the
 /// raw verifying key. The `KEYHASH` TLV is the SHA-256 of `prefix || raw_key`
@@ -38,10 +38,10 @@ pub const FN_DSA_512_SPKI_PREFIX: [u8; 20] = [
     0x82, 0x03, 0x82, 0x00,
 ];
 
-/// Length of the DER `SubjectPublicKeyInfo` of an `fn-dsa-512-exp` key.
+/// Length of the DER `SubjectPublicKeyInfo` of an `fn-dsa-512-prov` key.
 pub const FN_DSA_512_SPKI_LEN: usize = FN_DSA_512_SPKI_PREFIX.len() + FN_DSA_512_PUBLIC_KEY_LEN;
 
-/// A trusted `fn-dsa-512-exp` public key together with its MCUboot key hash.
+/// A trusted `fn-dsa-512-prov` public key together with its MCUboot key hash.
 ///
 /// Only the encoded key is kept (about 0.9 KiB); it is decoded again for each
 /// signature check, which keeps a key ring small in RAM.
@@ -157,7 +157,7 @@ pub fn security_config_fingerprint(
     policy: &Policy,
 ) -> SecurityConfigFingerprint {
     let mut hasher = Sha256::new();
-    hasher.update(b"microtun-boot/security-config/fn-dsa-512-exp/v1\0");
+    hasher.update(b"microtun-boot/security-config/fn-dsa-512-prov/v1\0");
 
     hasher.update(b"keys\0");
     hasher.update((keys.len() as u64).to_le_bytes());

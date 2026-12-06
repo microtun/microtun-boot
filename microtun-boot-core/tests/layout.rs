@@ -147,7 +147,7 @@ fn handoff_must_match_size_verifier_and_slot_for_reported_mode() {
 
     let invalid = Err(LayoutError::InvalidHandoff);
     assert_eq!(active(&info(swap, Slot::Primary, max() - S)), invalid);
-    // Mode 1 is scratch swap, signature type 0x80 is fn-dsa-512-exp.
+    // Mode 1 is scratch swap, signature type 0x80 is fn-dsa-512-prov.
     assert_eq!(active(&raw_info(1, FN_DSA, 0, 0, max())), Ok(Slot::Primary));
     assert_eq!(
         active(&raw_info(1, FN_DSA, 0, 1, max())),

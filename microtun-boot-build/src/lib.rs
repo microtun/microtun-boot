@@ -3,7 +3,7 @@
 //! Build scripts use a `[build-dependencies]` entry with no features; board
 //! tools and HIL enable `tools`, and CLI binaries also enable `cli`.
 //!
-//! * [`emit_public_keys`] embeds the trusted `fn-dsa-512-exp` keys as
+//! * [`emit_public_keys`] embeds the trusted `fn-dsa-512-prov` keys as
 //!   `$OUT_DIR/keys.rs`, by default the local development key from
 //!   microtun-signer's local store.
 //! * [`selected_chip`] and [`publish_chip`] (platform crates) and
@@ -45,19 +45,19 @@ pub fn write_out(name: &str, contents: impl AsRef<[u8]>) -> PathBuf {
 /// (optionally `local:/absolute/dir`), and the default signer URL.
 pub const LOCAL_SIGNER_URL: &str = "local:";
 
-/// Key ID of the local development `fn-dsa-512-exp` key that signs MCUboot
+/// Key ID of the local development `fn-dsa-512-prov` key that signs MCUboot
 /// images and that bootloader builds trust when `MICROTUN_BOOT_PUBKEYS` is
 /// unset.
 pub const FIRMWARE_DEV_KEY_ID: &str = "microtun-boot-local-fn-dsa-512";
 
 /// microtun-signer's algorithm name for firmware keys
 /// (`microtun-signer local init --algorithm ...`).
-pub const FIRMWARE_KEY_ALGORITHM: &str = "fn-dsa-512-exp";
+pub const FIRMWARE_KEY_ALGORITHM: &str = "fn-dsa-512-prov";
 
-/// Length of a raw `fn-dsa-512-exp` verifying key.
+/// Length of a raw `fn-dsa-512-prov` verifying key.
 pub const FN_DSA_512_PUBLIC_KEY_LEN: usize = 897;
 
-/// DER `SubjectPublicKeyInfo` prefix of microtun-signer's `fn-dsa-512-exp`
+/// DER `SubjectPublicKeyInfo` prefix of microtun-signer's `fn-dsa-512-prov`
 /// keys: the provisional OID `1.3.9999.206.512`, absent parameters, and a
 /// BIT STRING holding the raw verifying key. Must match
 /// `microtun_boot_core::validate::FN_DSA_512_SPKI_PREFIX`.
@@ -66,7 +66,7 @@ pub const FN_DSA_512_SPKI_PREFIX: [u8; 20] = [
     0x82, 0x03, 0x82, 0x00,
 ];
 
-/// The raw verifying key of a DER `fn-dsa-512-exp` `SubjectPublicKeyInfo`
+/// The raw verifying key of a DER `fn-dsa-512-prov` `SubjectPublicKeyInfo`
 /// (917 bytes), or `None` if `der` is anything else, including a key that
 /// does not decode (wrong degree, out-of-range coefficients).
 pub fn fn_dsa_512_raw_key(der: &[u8]) -> Option<[u8; FN_DSA_512_PUBLIC_KEY_LEN]> {
@@ -85,7 +85,7 @@ pub fn is_local_signer_url(url: &str) -> bool {
     url.starts_with(LOCAL_SIGNER_URL)
 }
 
-/// Read the `fn-dsa-512-exp` public keys listed (comma separated) in
+/// Read the `fn-dsa-512-prov` public keys listed (comma separated) in
 /// `MICROTUN_BOOT_PUBKEYS` and generate `$OUT_DIR/keys.rs` with
 /// `pub const PUBLIC_KEYS: [[u8; 897]; N]` (raw verifying keys).
 ///

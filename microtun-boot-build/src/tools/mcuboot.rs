@@ -1,5 +1,5 @@
 //! Upstream imgtool image assembly, signed through microtun-signer (local
-//! development keys or a signer service) with an `fn-dsa-512-exp` key,
+//! development keys or a signer service) with an `fn-dsa-512-prov` key,
 //! followed by validation.
 //!
 //! imgtool knows nothing of FN-DSA. It builds the header, body, protected
@@ -25,10 +25,10 @@ pub const PUBKEY: u16 = 0x02;
 pub const SHA256: u16 = 0x10;
 /// `IMAGE_TLV_SIG_PURE`.
 pub const SIG_PURE: u16 = 0x25;
-/// microtun boot's vendor-range `fn-dsa-512-exp` signature TLV. Must match
+/// microtun boot's vendor-range `fn-dsa-512-prov` signature TLV. Must match
 /// `microtun_boot_core::image::tlv::FN_DSA_512_EXP_SIG`.
 pub const FN_DSA_512_EXP_SIG: u16 = 0xf206;
-/// Fixed-size `fn-dsa-512-exp` signature length.
+/// Fixed-size `fn-dsa-512-prov` signature length.
 pub const FN_DSA_512_SIGNATURE_LEN: usize = 666;
 /// microtun-signer's fixed firmware signing context.
 pub const FN_DSA_CONTEXT: &[u8] = b"microtun-firmware-v1";
@@ -36,7 +36,7 @@ pub const FN_DSA_CONTEXT: &[u8] = b"microtun-firmware-v1";
 const TLV_INFO_MAGIC: u16 = 0x6907;
 const TLV_PROT_INFO_MAGIC: u16 = 0x6908;
 
-/// A firmware signing key's public half: microtun-signer's `fn-dsa-512-exp`
+/// A firmware signing key's public half: microtun-signer's `fn-dsa-512-prov`
 /// `SubjectPublicKeyInfo`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FirmwarePublicKey {
@@ -192,7 +192,7 @@ fn layout(data: &[u8], geometry: Geometry) -> Result<Layout<'_>> {
 }
 
 /// Check a signed image's structure, `SHA256` TLV and single
-/// `fn-dsa-512-exp` signature, and with `public` also that the signature is
+/// `fn-dsa-512-prov` signature, and with `public` also that the signature is
 /// that key's and the image names it (`KEYHASH` or `PUBKEY`).
 pub fn inspect(
     data: &[u8],
@@ -312,7 +312,7 @@ fn append_signature(
 }
 
 pub struct SignOptions {
-    /// Signs the image digest; the key must be `fn-dsa-512-exp`.
+    /// Signs the image digest; the key must be `fn-dsa-512-prov`.
     pub signer: Signer,
     pub version: String,
     pub counter: String,

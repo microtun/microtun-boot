@@ -10,7 +10,7 @@ const MODE: UpgradeMode = UpgradeMode::DirectXip { revert: true };
 
 // Independent upstream-format golden fixture: packed LE header and TLVs,
 // one-byte mode/signature/recovery/slot, version, and u32 maximum size. The
-// signature type 0x80 (fn-dsa-512-exp) is microtun boot specific.
+// signature type 0x80 (fn-dsa-512-prov) is microtun boot specific.
 const STANDARD_PREFIX: [u8; 44] = [
     0x16, 0x20, 44, 0, 0x00, 0x20, 1, 0, 5, 0x01, 0x20, 1, 0, 0x80, 0x02, 0x20, 1, 0, 0, 0x03,
     0x20, 1, 0, 1, 0x04, 0x20, 8, 0, 1, 2, 3, 0, 4, 0, 0, 0, 0x05, 0x20, 4, 0, 0x00, 0x70, 0x1c,

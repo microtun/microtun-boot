@@ -200,7 +200,7 @@ impl SlotLayout {
 
     /// The physical slot the running application was started from, after
     /// checking that the bootloader's handoff matches this layout: the usable
-    /// image size (when present), `fn-dsa-512-exp` verification, and (according
+    /// image size (when present), `fn-dsa-512-prov` verification, and (according
     /// to the bootloader-published mode) a valid running slot.
     pub fn active_slot<F: NorFlash>(&self, info: &BootInfo) -> Result<Slot, LayoutError> {
         let max = self.max_image_size::<F>()?;

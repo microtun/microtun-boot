@@ -6,11 +6,11 @@ The tools never read a private key themselves. They ask microtun-signer for the 
 
 ## Development keys (default)
 
-Install microtun-signer 0.16 or later on `PATH`. Create the keys you need directly with its CLI, once per machine:
+Install microtun-signer 0.18 or later on `PATH`. Create the keys you need directly with its CLI, once per machine:
 
 ```sh
 # All boards: MCUboot application signing (QEMU needs only this key).
-microtun-signer local init --key-id microtun-boot-local-fn-dsa-512 --algorithm fn-dsa-512-exp
+microtun-signer local init --key-id microtun-boot-local-fn-dsa-512 --algorithm fn-dsa-512-prov
 
 # ESP32-C3 only: Secure Boot V2 RSA-3072 boot chain.
 microtun-signer local init --key-id microtun-boot-local-esp32c3-sbv2-rsa3072 --algorithm rsa-pss-3072
@@ -29,7 +29,7 @@ microtun-signer local init --key-id microtun-boot-local-rp2350-rom-secp256k1 --a
 
 | Default key ID | Algorithm | Signs | Override |
 |---|---|---|---|
-| `microtun-boot-local-fn-dsa-512` | FN-DSA-512 (`fn-dsa-512-exp`) | MCUboot application images, all boards; trusted by default bootloader builds | `MICROTUN_BOOT_KEY_ID` |
+| `microtun-boot-local-fn-dsa-512` | FN-DSA-512 (`fn-dsa-512-prov`) | MCUboot application images, all boards; trusted by default bootloader builds | `MICROTUN_BOOT_KEY_ID` |
 | `microtun-boot-local-esp32c3-sbv2-rsa3072` | RSA-3072 (PSS) | ESP32-C3 Secure Boot V2 stages | `ESP_SBV2_KEY_ID` |
 | `microtun-boot-local-esp32c5-sbv2-rsa3072` | RSA-3072 (PSS) | ESP32-C5 Secure Boot V2 stages | `ESP_SBV2_KEY_ID` |
 | `microtun-boot-local-esp32c6-sbv2-rsa3072` | RSA-3072 (PSS) | ESP32-C6 Secure Boot V2 stages | `ESP_SBV2_KEY_ID` |
@@ -75,7 +75,7 @@ Fetching the file from the same service you are trying to verify only helps if y
 microtun-signer fingerprint --pem firmware-fn-dsa-512.pub.pem
 ```
 
-The command prints the lowercase hex SHA-256 of the DER SubjectPublicKeyInfo, independent of PEM line endings. This is the same fingerprint the release workflow pins (see [GitHub Actions release workflow](#github-actions-release-workflow)). It works offline with `--pem` for all signing key types, including experimental FN-DSA, RSA-PSS and secp256k1. Fingerprint the downloaded file itself, not a second fetch, so the file you trust is the one you checked.
+The command prints the lowercase hex SHA-256 of the DER SubjectPublicKeyInfo, independent of PEM line endings. This is the same fingerprint the release workflow pins (see [GitHub Actions release workflow](#github-actions-release-workflow)). It works offline with `--pem` for all signing key types, including provisional FN-DSA, RSA-PSS and secp256k1. Fingerprint the downloaded file itself, not a second fetch, so the file you trust is the one you checked.
 
 ## Signing example firmware in CI and releases
 
@@ -114,9 +114,9 @@ Compare the digest with the development fingerprints pinned in the
 
 ## Firmware: MCUboot images (ESP32-C3, ESP32-C5, ESP32-C6, RP2350, QEMU)
 
-Use an **`fn-dsa-512-exp`** key in microtun-signer (local default: `microtun-boot-local-fn-dsa-512`). microtun boot bootloaders verify only this algorithm: FN-DSA (draft FIPS 206) at degree 512, signing the image's SHA-256 digest.
+Use an **`fn-dsa-512-prov`** key in microtun-signer (local default: `microtun-boot-local-fn-dsa-512`). microtun boot bootloaders verify only this algorithm: FN-DSA (draft FIPS 206) at degree 512, signing the image's SHA-256 digest.
 
-> **Experimental.** `fn-dsa-512-exp` follows the [`fn-dsa`](https://github.com/pornin/rust-fn-dsa) crate's reading of the unpublished FIPS 206 draft, with a provisional, unregistered key OID (`1.3.9999.206.512`); see microtun-signer's `docs/fn-dsa.md`.
+> **provisional.** `fn-dsa-512-prov` follows the [`fn-dsa`](https://github.com/pornin/rust-fn-dsa) crate's reading of the unpublished FIPS 206 draft, with a provisional, unregistered key OID (`1.3.9999.206.512`); see microtun-signer's `docs/fn-dsa.md`.
 
 imgtool and upstream MCUboot do not support FN-DSA. The host tool runs `imgtool sign` **without a key** (header, body, protected TLVs, `SHA256` TLV and, with `--pad`, the trailer), checks the `SHA256` TLV, has microtun-signer sign that digest, verifies the returned 666-byte signature with the signer's public key, and appends a `KEYHASH` TLV (SHA-256 of the key's DER SubjectPublicKeyInfo) and the signature in TLV `0xf206`, from MCUboot's vendor-reserved range. With `--pad`, those TLVs replace erased padding, so the trailer stays in place. Finally it independently verifies the signed image. Stock MCUboot cannot boot these images, and `imgtool verify` cannot check them.
 
@@ -127,7 +127,7 @@ export MICROTUN_BOOT_PUBKEYS="$PWD/firmware-fn-dsa-512.pub.pem"
 # Rebuild the appropriate boards/<board>/microtun-boot binary with this setting.
 ```
 
-`MICROTUN_BOOT_PUBKEYS` also accepts a comma-separated list of `fn-dsa-512-exp` public keys (SPKI PEM or DER, as exported by `microtun-signer public-key`) for key rotation; each adds 897 bytes to the bootloader. The build fails for any other key type. Signing firmware with a key not already trusted by the device's bootloader will result in an unbootable image.
+`MICROTUN_BOOT_PUBKEYS` also accepts a comma-separated list of `fn-dsa-512-prov` public keys (SPKI PEM or DER, as exported by `microtun-signer public-key`) for key rotation; each adds 897 bytes to the bootloader. The build fails for any other key type. Signing firmware with a key not already trusted by the device's bootloader will result in an unbootable image.
 
 The board tools' `flash-app` commands use the environment variables directly. Set `IMAGE_VERSION`, `SECURITY_COUNTER`, `VID`, and `CID` as before.
 
@@ -157,7 +157,7 @@ export MICROTUN_SIGNER_EXPECTED_PUBLIC_KEY="$PWD/rp2350-secp256k1.pub.pem"
 
 | Image | Algorithm | Local default key ID | Key ID variable |
 |---|---|---|---|
-| MCUboot firmware | FN-DSA-512 (`fn-dsa-512-exp`) | `microtun-boot-local-fn-dsa-512` | `MICROTUN_BOOT_KEY_ID` |
+| MCUboot firmware | FN-DSA-512 (`fn-dsa-512-prov`) | `microtun-boot-local-fn-dsa-512` | `MICROTUN_BOOT_KEY_ID` |
 | ESP32-C3 Secure Boot V2 stages | RSA-3072 | `microtun-boot-local-esp32c3-sbv2-rsa3072` | `ESP_SBV2_KEY_ID` |
 | ESP32-C5 Secure Boot V2 stages | RSA-3072 | `microtun-boot-local-esp32c5-sbv2-rsa3072` | `ESP_SBV2_KEY_ID` |
 | ESP32-C6 Secure Boot V2 stages | RSA-3072 | `microtun-boot-local-esp32c6-sbv2-rsa3072` | `ESP_SBV2_KEY_ID` |
@@ -201,7 +201,7 @@ Each key ID has a pinned fingerprint in the same `env` block: the lowercase hex 
 
 The workflow never trusts a public key just because microtun-signer returned it:
 
-- **Firmware keys.** The `signer-public-keys` job downloads the two `fn-dsa-512-exp` public keys, checks that each is one (by its SubjectPublicKeyInfo prefix and size) and matches its pinned fingerprint, and only then passes them to the bootloader builds through `MICROTUN_BOOT_PUBKEYS`. A mismatch stops the release before any bootloader is built, so the service cannot change which firmware key a device will trust.
+- **Firmware keys.** The `signer-public-keys` job downloads the two `fn-dsa-512-prov` public keys, checks that each is one (by its SubjectPublicKeyInfo prefix and size) and matches its pinned fingerprint, and only then passes them to the bootloader builds through `MICROTUN_BOOT_PUBKEYS`. A mismatch stops the release before any bootloader is built, so the service cannot change which firmware key a device will trust.
 - **ROM keys.** The protected `sign` job downloads the eight ESP32-C3, ESP32-C5, ESP32-C6 and RP2350 ROM public keys, checks each against its pinned fingerprint, and passes the file to `microtun-boot-tools-esp flash-bootloader` and `microtun-boot-tools-rp flash-bootloader` as `MICROTUN_SIGNER_EXPECTED_PUBLIC_KEY`. The tools fetch the key again before signing and refuse to continue if it differs from that file.
 
 All-zero fingerprints are treated as unset placeholders and rejected, so a release cannot run until real values are filled in. To compute a fingerprint, run the following and confirm the result with the signer operator through a separate channel before committing it:

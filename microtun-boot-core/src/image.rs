@@ -79,7 +79,7 @@ pub mod tlv {
     pub const UUID_VID: u16 = 0x74;
     pub const UUID_CID: u16 = 0x75;
 
-    /// microtun boot's `fn-dsa-512-exp` signature (666 bytes; see
+    /// microtun boot's `fn-dsa-512-prov` signature (666 bytes; see
     /// [`crate::validate`]). Not an upstream TLV: the type is taken from
     /// MCUboot's vendor-reserved range (`0x00a0..=0xfffe`).
     pub const FN_DSA_512_EXP_SIG: u16 = 0xf206;

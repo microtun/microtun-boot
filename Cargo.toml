@@ -111,8 +111,6 @@ defmt = "1"
 defmt-or-log = { version = "0.2.3", default-features = false }
 embedded-storage = "0.3.2"
 log = { version = "0.4", default-features = false }
-# Experimental: microtun-signer's fn-dsa-512-exp profile implements a
-# pre-standard FN-DSA (FIPS 206) draft.
 fn-dsa-vrfy = { version = "0.4", default-features = false }
 sha2 = { version = "0.10.9", default-features = false }
 uuid = { version = "1", default-features = false, features = ["v5"] }

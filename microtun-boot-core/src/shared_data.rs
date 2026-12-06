@@ -2,8 +2,7 @@
 //!
 //! Standard wire constants and field encodings follow upstream `boot_status.h`
 //! and `boot_record.c`: <https://github.com/mcu-tools/mcuboot/tree/main/boot/bootutil>.
-//! Only standard BLINFO fields are emitted. Older microtun boot private TLVs are
-//! ignored as unknown extensions for backwards-compatible reads.
+//! Only standard BLINFO fields are emitted.
 
 use crate::{ImageVersion, Slot, UpgradeMode};
 
@@ -25,7 +24,7 @@ pub const BLINFO_MAX_APPLICATION_SIZE: u16 = 5;
 pub const BLINFO_MAX_APPLICATION_SIZE_IMAGE_0: u16 = BLINFO_MAX_APPLICATION_SIZE;
 /// Optional nonvolatile security counter for image 0, as in MCUboot.
 pub const BLINFO_SECURITY_COUNTER_IMAGE_0: u16 = 0x10;
-/// `BLINFO_SIGNATURE_TYPE` for microtun boot's `fn-dsa-512-exp` verifier.
+/// `BLINFO_SIGNATURE_TYPE` for microtun boot's `fn-dsa-512-prov` verifier.
 /// microtun boot specific: upstream defines only 0 (none) to 3 (Ed25519).
 pub const SIGNATURE_FN_DSA_512_EXP: u8 = 0x80;
 pub const RECOVERY_NONE: u8 = 0;
@@ -90,7 +89,7 @@ impl<const N: usize> SharedData<N> {
 }
 
 /// Build the boot-info entries for this port's single image and
-/// `fn-dsa-512-exp` verifier, with optional nonvolatile hardware rollback floor.
+/// `fn-dsa-512-prov` verifier, with optional nonvolatile hardware rollback floor.
 /// The platform publishes this buffer in reserved RAM after validating/selecting
 /// the image, preserving it through application loading.
 pub fn boot_save_shared_data<const N: usize>(
@@ -273,7 +272,7 @@ impl BootInfo {
         Self::from_handoff(&bytes)
     }
 
-    /// This application's image verifier accepts `fn-dsa-512-exp` only.
+    /// This application's image verifier accepts `fn-dsa-512-prov` only.
     /// Recovery describes the bootloader's capabilities, not the image
     /// verifier.
     pub fn is_supported(&self) -> bool {

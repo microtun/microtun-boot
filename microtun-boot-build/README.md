@@ -31,7 +31,7 @@ signatures.
 `emit_public_keys` embeds the keys listed, comma-separated, in
 `MICROTUN_BOOT_PUBKEYS`. Each file may be:
 
-- an `fn-dsa-512-exp` PEM public key, as printed by `microtun-signer public-key`
+- an `fn-dsa-512-prov` PEM public key, as printed by `microtun-signer public-key`
 - the same SubjectPublicKeyInfo as DER
 
 Each key is decoded at build time; any other key type fails the build.

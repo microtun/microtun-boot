@@ -31,7 +31,7 @@ runs:
         export MICROTUN_SIGNER_LOCAL_DIR="$RUNNER_TEMP/microtun-signer-local"
         echo "MICROTUN_SIGNER_LOCAL_DIR=$MICROTUN_SIGNER_LOCAL_DIR" >> "$GITHUB_ENV"
         signer="$RUNNER_TEMP/microtun-signer-bin/microtun-signer"
-        "$signer" local init --key-id microtun-boot-local-fn-dsa-512 --algorithm fn-dsa-512-exp
+        "$signer" local init --key-id microtun-boot-local-fn-dsa-512 --algorithm fn-dsa-512-prov
         "$signer" local init --key-id microtun-boot-local-esp32c3-sbv2-rsa3072 --algorithm rsa-pss-3072
         "$signer" local init --key-id microtun-boot-local-esp32c5-sbv2-rsa3072 --algorithm rsa-pss-3072
         "$signer" local init --key-id microtun-boot-local-esp32c6-sbv2-rsa3072 --algorithm rsa-pss-3072

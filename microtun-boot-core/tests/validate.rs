@@ -124,8 +124,9 @@ fn security_config_fingerprint_tracks_effective_authentication_config() {
         security_config_fingerprint(&keys, &min_b)
     );
 
-    // Lock the wire-handoff fingerprint encoding across bootloader/application
-    // version skew. This key is the checked-in microtun-signer SPKI fixture.
+    // Lock the versioned security-config fingerprint encoding for the
+    // bootloader-internal prepared-plan recheck (not the BootInfo ABI).
+    // This key is the checked-in microtun-signer SPKI fixture.
     let vector_policy = Policy {
         min_version: Some(ImageVersion::new(1, 2, 3, 99)),
         min_security_counter: Some(7),
@@ -136,9 +137,9 @@ fn security_config_fingerprint_tracks_effective_authentication_config() {
     assert_eq!(
         *vector.as_bytes(),
         [
-            0x39, 0xD6, 0x73, 0xBB, 0xE5, 0x4C, 0xFA, 0x9B, 0x6A, 0xD7, 0x5C, 0x18, 0x5D, 0x77,
-            0x2F, 0xA5, 0x49, 0x2F, 0x6C, 0x96, 0x9E, 0xCB, 0x07, 0x9B, 0xAD, 0x2E, 0xFD, 0xC6,
-            0x96, 0xB4, 0xBE, 0x32
+            0xD7, 0x44, 0x9A, 0xD3, 0x18, 0xC2, 0x5D, 0xE2, 0xE5, 0xB9, 0x28, 0x1E, 0x5E, 0x0B,
+            0xE0, 0x4C, 0xA7, 0x3D, 0x1E, 0xE4, 0xFE, 0xC0, 0xA3, 0x36, 0x8C, 0x66, 0xFE, 0x69,
+            0xC8, 0x56, 0x52, 0xAA
         ]
     );
 }

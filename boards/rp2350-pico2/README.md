@@ -55,7 +55,7 @@ partition table is written; ROM A/B partitions are not used.
 rustup target add thumbv8m.main-none-eabihf
 python3 -m pip install imgtool
 cargo install --path microtun-boot-rp/tools --locked
-microtun-signer local init --key-id microtun-boot-local-fn-dsa-512 --algorithm fn-dsa-512-exp
+microtun-signer local init --key-id microtun-boot-local-fn-dsa-512 --algorithm fn-dsa-512-prov
 microtun-signer local init --key-id microtun-boot-local-rp2350-rom-secp256k1 --algorithm secp256k1
 ```
 
@@ -164,7 +164,7 @@ must never ship. An application must:
 
 Two independent keys protect the chain: the ROM checks microtun boot against the
 secp256k1 key in OTP, and microtun boot checks the application against the
-FN-DSA-512 (`fn-dsa-512-exp`) keys compiled into it.
+FN-DSA-512 (`fn-dsa-512-prov`) keys compiled into it.
 
 On every boot microtun boot enrolls or verifies the OTP state, enables secure boot
 last, and then reboots. An enrolled board stays bound to its ROM key.

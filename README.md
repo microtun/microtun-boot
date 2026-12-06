@@ -10,8 +10,7 @@ header, TLVs, trailer) with a post-quantum signature. On every boot it
 authenticates the application before starting it, carries out any pending
 upgrade, and never boots an image that fails verification.
 
-- **Signatures:** FN-DSA-512 over SHA-256 only, using microtun-signer's
-  experimental `fn-dsa-512-exp` profile (pre-standard FIPS 206 draft). Images
+- **Signatures:** FN-DSA-512 over SHA-256 only (pre-standard FIPS 206 draft). Images
   are built by `imgtool` and signed by the board tools through
   [microtun-signer](SIGNING.md). Encrypted and compressed images are rejected.
 - **Upgrade strategies:** swap-using-scratch (test/permanent, revert,
@@ -36,7 +35,7 @@ affiliated with MCUboot. Read [SECURITY.md](SECURITY.md) and
 ## Requirements
 
 You need Rust **1.95+**, `imgtool` and the
-[microtun-signer](https://github.com/microtun/microtun-signer) CLI (0.16+) on
+[microtun-signer](https://github.com/microtun/microtun-signer) CLI (0.18+) on
 your `PATH`. Each board README lists its Rust target and any extra tools.
 
 ```sh

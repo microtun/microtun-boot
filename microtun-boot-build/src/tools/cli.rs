@@ -39,7 +39,7 @@ impl SignerArgs {
 /// MCUboot signing options.
 #[derive(Args)]
 pub struct Signing {
-    /// The key must be fn-dsa-512-exp (local default:
+    /// The key must be fn-dsa-512-prov (local default:
     /// `microtun-boot-local-fn-dsa-512`).
     #[command(flatten)]
     pub signer: SignerArgs,

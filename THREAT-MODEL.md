@@ -2,7 +2,7 @@
 
 ## Purpose and basis
 
-microtun boot guarantees that only application images signed by a trusted FN-DSA-512 (`fn-dsa-512-exp`) key, and permitted by the configured policy, are executed by the boot chain it is part of. This document states which attacks that guarantee covers, which it does not, and what an integrator must provide for it to hold in production.
+microtun boot guarantees that only application images signed by a trusted FN-DSA-512 (`fn-dsa-512-prov`) key, and permitted by the configured policy, are executed by the boot chain it is part of. This document states which attacks that guarantee covers, which it does not, and what an integrator must provide for it to hold in production.
 
 It is written for firmware integrators, security reviewers and product owners deciding whether microtun boot fits a threat model.
 
@@ -114,7 +114,7 @@ The hardware security counter is the only rollback control that survives an atta
 | L8c | ESP32-C6 | The chip has no glitch detector that ESP-IDF supports, so no detector reset backs the software hardening; the eFuse counter and the RAM handoff's C6 register sequence are new and not yet covered by a hardware HIL run in CI | Fault injection meets only the hardened, TRNG-jittered checks; no reset on a detected glitch | Physical protection; run the HIL smoke and `security-counter` suites on an expendable board before relying on the port |
 | L9 | RP2350 | Enrollment trusts whatever key signed the running microtun boot (trust on first use) and runs unconditionally; without `production` the default OTP policy keeps SWD and spare ROM key slots open; the host-tool acknowledgement is bypassed by flashing directly | A fresh board can be irreversibly locked to a locally generated development ROM key or to an unintended key | Build with `--features production` and provision only in a controlled environment using an approved ROM signing key |
 | L10 | RP2350 | BOOTSEL/PICOBOOT stays enabled; OTP page locks last only until reset; OTP pages other than 1, 2 and 32 are unprotected | A3 retains flash access; other OTP data is writable by A2 | Burn permanent page locks and disable BOOTSEL as a manufacturing step |
-| L11 | All boards | Application signatures use microtun-signer's experimental `fn-dsa-512-exp` profile: the `fn-dsa` 0.4 crate's reading of the unpublished FIPS 206 draft, with a provisional key OID and a vendor-range TLV. The implementation has not been independently audited | A flaw in the draft scheme or its implementation would let A6-equivalent forgeries through | Use only where a pre-standard, unaudited signature scheme is acceptable |
+| L11 | All boards | Application signatures use microtun-signer's provisional `fn-dsa-512-prov` profile: the `fn-dsa` 0.4 crate's reading of the unpublished FIPS 206 draft, with a provisional key OID and a vendor-range TLV. The implementation has not been independently audited | A flaw in the draft scheme or its implementation would let A6-equivalent forgeries through | Use only where a pre-standard, unaudited signature scheme is acceptable |
 | L12 | RP2350 | The ROM verifies microtun boot with classical secp256k1 ECDSA, fixed in silicon. A [December 2026 NSA advisory](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/) reports discoveries affecting some public-key signature systems without naming them; secp256k1 may be affected | A forged ROM signature lets A2 or A3 install their own bootloader and key ring, bypassing O1; equivalent to A6 | None in silicon. Narrow access per L10; for post-quantum assurance, choose a part whose ROM verifies a post-quantum signature |
 
 ## Integrator responsibilities
@@ -123,7 +123,7 @@ The objectives above hold in production only if every item below is done. Each o
 
 **All boards**
 
-- [ ] Generate production FN-DSA (`fn-dsa-512-exp`), Secure Boot V2 and ROM signing keys; keep private halves off build machines and out of the repository.
+- [ ] Generate production FN-DSA (`fn-dsa-512-prov`), Secure Boot V2 and ROM signing keys; keep private halves off build machines and out of the repository.
 - [ ] Build with `MICROTUN_BOOT_PUBKEYS` set, and verify every release key ring contains only approved production public-key fingerprints, not a locally generated development key.
 - [ ] Provision trusted signing keys and image policy only in the bootloader; verify that the application firmware does not embed a redundant signing-key ring.
 - [ ] Increment `SEC_CNT` in every release that fixes a vulnerability on boards with hardware rollback. C5 cannot enforce it yet.

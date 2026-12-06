@@ -3,8 +3,8 @@
 The platform-independent core of microtun boot, a secure boot bootloader using
 [MCUboot](https://github.com/mcu-tools/mcuboot)'s image and trailer formats.
 
-Only FN-DSA-512 over SHA-256 is supported: microtun-signer's experimental
-`fn-dsa-512-exp` profile, carried in the vendor-range TLV `0xf206` next to a
+Only FN-DSA-512 over SHA-256 is supported: microtun-signer's provisional
+`fn-dsa-512-prov` profile, carried in the vendor-range TLV `0xf206` next to a
 `KEYHASH` or `PUBKEY` TLV. Encrypted and compressed images are rejected. imgtool
 cannot produce these signatures; the board tools add them (see
 [SIGNING.md](../SIGNING.md)). Verification needs about 5 KiB of stack, and each

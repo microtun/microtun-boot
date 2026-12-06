@@ -59,7 +59,7 @@ the same for all boards:
 rustup target add <target>                       # from the board README
 python3 -m pip install imgtool
 cargo install --path microtun-boot-esp/tools --locked
-microtun-signer local init --key-id microtun-boot-local-fn-dsa-512 --algorithm fn-dsa-512-exp
+microtun-signer local init --key-id microtun-boot-local-fn-dsa-512 --algorithm fn-dsa-512-prov
 microtun-signer local init --key-id <esp32cX-sbv2-rsa3072> --algorithm rsa-pss-3072   # from the board README
 ```
 
